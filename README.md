@@ -1,5 +1,7 @@
 # Campus LMS
 
+[![The Assignments page, with the time left for each assignment](.github/cover.webp)](https://campus-lms.krag.lk)
+
 A desktop app for your school's LMS. Made for the Faculty of Science, University of Colombo, and works with other schools that use Moodle. Built with Rust and egui.
 
 **Unofficial.** This app is made by a student. It isn't made, checked or supported by the university or by Moodle. For something important, such as a deadline, check Moodle in your browser too.
