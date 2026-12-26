@@ -19,6 +19,7 @@ pub async fn run_daemon() {
         Ok(s) => s,
         Err(e) => { eprintln!("storage: {e}"); return; }
     };
+    if let Some(base) = storage.get("moodle_base").ok().flatten().filter(|b| !b.is_empty()) { crate::api::set_moodle_base(base); }
     let token    = storage.get("token").ok().flatten().unwrap_or_default();
     let userid: u64 = storage.get("userid").ok().flatten()
         .and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -26,6 +27,7 @@ pub async fn run_daemon() {
         eprintln!("No session. Log in via GUI first."); return;
     }
 
+    let client = MoodleClient::new(token.clone());
     let mut last_notif_id: u64 = storage.get("last_notif_id").ok().flatten()
         .and_then(|s| s.parse().ok()).unwrap_or(0);
     let mut last_content_poll: std::time::Instant =
@@ -33,25 +35,28 @@ pub async fn run_daemon() {
 
     loop {
         // Notifications
-        last_notif_id = poll_notifications(&token, userid, last_notif_id, &storage).await;
+        last_notif_id = poll_notifications(&client, userid, last_notif_id, &storage).await;
 
         // Course content changes (every 30 min)
         if last_content_poll.elapsed().as_secs() >= CONTENT_POLL_SECS {
-            poll_content_changes(&token, &storage).await;
+            poll_content_changes(&client, &storage).await;
             last_content_poll = std::time::Instant::now();
         }
 
         tokio::time::sleep(tokio::time::Duration::from_secs(NOTIF_POLL_SECS)).await;
+        // Someone logged in again, out, or at another school: start over with what is saved now.
+        if storage.get("token").ok().flatten().unwrap_or_default() != token { return Box::pin(run_daemon()).await; }
     }
 }
 
 /// In-app background poller (tokio task)
 pub fn spawn_poller(token: String, userid: u64, tx: std::sync::mpsc::Sender<u64>) {
+    let client = MoodleClient::new(token);
     tokio::spawn(async move {
         let mut last_id: u64 = 0;
         loop {
             tokio::time::sleep(tokio::time::Duration::from_secs(NOTIF_POLL_SECS)).await;
-            let new_count = count_new_notifs(&token, userid, last_id).await;
+            let new_count = count_new_notifs(&client, userid, last_id).await;
             if let Some((count, newest_id)) = new_count {
                 last_id = newest_id;
                 if count > 0 { let _ = tx.send(count); }
@@ -60,8 +65,7 @@ pub fn spawn_poller(token: String, userid: u64, tx: std::sync::mpsc::Sender<u64>
     });
 }
 
-async fn count_new_notifs(token: &str, userid: u64, last_id: u64) -> Option<(u64, u64)> {
-    let client = MoodleClient::new(token.to_string());
+async fn count_new_notifs(client: &MoodleClient, userid: u64, last_id: u64) -> Option<(u64, u64)> {
     let notifs = client.notifications(userid, 0).await.ok()?;
     let new: Vec<_> = notifs.notifications.iter()
         .filter(|n| n.id > last_id && !n.is_read).collect();
@@ -75,8 +79,8 @@ async fn count_new_notifs(token: &str, userid: u64, last_id: u64) -> Option<(u64
     Some((new.len() as u64, newest_id))
 }
 
-async fn poll_notifications(token: &str, userid: u64, last_id: u64, storage: &Storage) -> u64 {
-    if let Some((_count, newest)) = count_new_notifs(token, userid, last_id).await {
+async fn poll_notifications(client: &MoodleClient, userid: u64, last_id: u64, storage: &Storage) -> u64 {
+    if let Some((_count, newest)) = count_new_notifs(client, userid, last_id).await {
         storage.set("last_notif_id", &newest.to_string()).ok();
         return newest;
     }
@@ -84,7 +88,7 @@ async fn poll_notifications(token: &str, userid: u64, last_id: u64, storage: &St
 }
 
 /// Poll enrolled courses for content changes, send desktop notification if changes found.
-async fn poll_content_changes(token: &str, storage: &Storage) {
+async fn poll_content_changes(client: &MoodleClient, storage: &Storage) {
     // Load enrolled courses from cache
     let courses_json = match storage.load_cache("courses") {
         Ok(Some(j)) => j,
@@ -95,7 +99,6 @@ async fn poll_content_changes(token: &str, storage: &Storage) {
         Err(_) => return,
     };
 
-    let client = MoodleClient::new(token.to_string());
     let mut changed_courses: Vec<String> = vec![];
     let mut total_changes = 0usize;
 

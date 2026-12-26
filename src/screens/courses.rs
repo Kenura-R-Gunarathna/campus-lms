@@ -73,7 +73,7 @@ fn render_course_card(
             });
             ui.add_space(2.0);
             ui.label(egui::RichText::new(&course.shortname).size(11.0)
-                .color(ui.visuals().weak_text_color()));
+                .color(crate::theme::SOFT));
         });
 
     if frame_resp.response.interact(egui::Sense::click()).clicked() {
@@ -134,7 +134,7 @@ impl CoursesScreen {
 
         egui::TopBottomPanel::top("courses_topbar").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("My Courses").size(16.0).strong());
+                crate::theme::title(ui, "My courses");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.search)
@@ -143,54 +143,20 @@ impl CoursesScreen {
                     );
                 });
             });
+            ui.horizontal(|ui| crate::theme::course_filters(ui, "filter_panel", &years, &depts, &mut self.year_filter, &mut self.dept_filter));
+            ui.add_space(4.0);
         });
-
-        egui::SidePanel::left("filter_panel")
-            .resizable(false)
-            .default_width(160.0)
-            .show_inside(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_space(6.0);
-
-                    ui.label(egui::RichText::new("Year").size(13.0).strong());
-                    ui.separator();
-                    if ui.selectable_label(self.year_filter.is_none(), "All years").clicked() {
-                        self.year_filter = None;
-                    }
-                    for &y in &years {
-                        let label = year_label(y);
-                        let sel = self.year_filter == Some(y);
-                        if ui.selectable_label(sel, label).clicked() {
-                            self.year_filter = if sel { None } else { Some(y) };
-                        }
-                    }
-
-                    ui.add_space(10.0);
-
-                    ui.label(egui::RichText::new("Department").size(13.0).strong());
-                    ui.separator();
-                    if ui.selectable_label(self.dept_filter.is_none(), "All depts").clicked() {
-                        self.dept_filter = None;
-                    }
-                    for dept in &depts {
-                        let sel = self.dept_filter.as_deref() == Some(dept.as_str());
-                        if ui.selectable_label(sel, dept).clicked() {
-                            self.dept_filter = if sel { None } else { Some(dept.clone()) };
-                        }
-                    }
-                });
-            });
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if self.courses.is_empty() {
-                ui.centered_and_justified(|ui| { ui.spinner(); });
+                crate::theme::waiting(ui, "courses");
                 return;
             }
 
             let search_lower = self.search.to_lowercase();
 
             let visible: Vec<&Course> = self.courses.iter().filter(|c| {
-                let year_ok = self.year_filter.map_or(true, |y| parse_year(&c.shortname) == Some(y));
+                let year_ok = self.year_filter.map_or(true, |y| parse_year(&c.shortname).map_or(true, |c| c == y));
                 let dept_ok = self.dept_filter.as_ref().map_or(true, |d| parse_dept(&c.shortname).as_deref() == Some(d.as_str()));
                 let search_ok = search_lower.is_empty()
                     || c.fullname.to_lowercase().contains(&search_lower)
@@ -240,14 +206,14 @@ impl CoursesScreen {
                                     ui.set_min_width(ui.available_width());
                                     ui.horizontal(|ui| {
                                         ui.label(egui::RichText::new(egui_phosphor::regular::CLOCK_CLOCKWISE)
-                                            .size(11.0).color(ui.visuals().weak_text_color()));
+                                            .size(11.0).color(crate::theme::SOFT));
                                         ui.label(egui::RichText::new(&entry.module_name)
                                             .size(12.0).color(egui::Color32::from_rgb(100, 160, 230)));
                                         ui.label(egui::RichText::new(format!("— {course_name}"))
-                                            .size(11.0).color(ui.visuals().weak_text_color()));
+                                            .size(11.0).color(crate::theme::SOFT));
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             ui.label(egui::RichText::new(fmt_time_ago(entry.timestamp))
-                                                .size(10.0).color(ui.visuals().weak_text_color()));
+                                                .size(10.0).color(crate::theme::SOFT));
                                             ui.label(egui::RichText::new(action_label(&entry.action))
                                                 .size(10.0).color(egui::Color32::from_rgb(120, 180, 120)));
                                         });
@@ -285,8 +251,10 @@ impl CoursesScreen {
 
                 if !other.is_empty() {
                     ui.add_space(8.0);
-                    ui.label(egui::RichText::new("Other").size(15.0).strong());
-                    ui.separator();
+                    if !year_keys.is_empty() {
+                        ui.label(egui::RichText::new("Other").size(15.0).strong());
+                        ui.separator();
+                    }
                     ui.add_space(2.0);
                     for course in &other {
                         render_course_card(ui, course, &mut self.selected_course,
@@ -298,7 +266,7 @@ impl CoursesScreen {
                     ui.add_space(20.0);
                     ui.centered_and_justified(|ui| {
                         ui.label(egui::RichText::new("No courses match filter")
-                            .color(ui.visuals().weak_text_color()));
+                            .color(crate::theme::SOFT));
                     });
                 }
             });

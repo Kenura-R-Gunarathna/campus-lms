@@ -27,7 +27,7 @@ fn avatar_color(userid: u64) -> Color32 {
 
 fn info_row(ui: &mut Ui, label: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(12.0).color(ui.visuals().weak_text_color()));
+        ui.label(RichText::new(label).size(12.0).color(crate::theme::SOFT));
         ui.label(RichText::new(value).size(13.0));
     });
     ui.add_space(3.0);

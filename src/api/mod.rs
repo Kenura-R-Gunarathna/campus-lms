@@ -1,3 +1,4 @@
+pub mod school;
 pub mod types;
 
 use anyhow::{anyhow, bail};
@@ -8,7 +9,7 @@ pub const DEFAULT_BASE: &str = "https://sci.cmb.ac.lk/lms";
 
 static RUNTIME_BASE: std::sync::OnceLock<std::sync::RwLock<String>> = std::sync::OnceLock::new();
 
-fn effective_base() -> String {
+pub fn base() -> String {
     RUNTIME_BASE.get_or_init(|| {
         let v = std::env::var("CAMPUS_LMS_BASE_URL")
             .unwrap_or_else(|_| DEFAULT_BASE.into());
@@ -61,7 +62,7 @@ fn refused(resp: &serde_json::Value) -> anyhow::Result<()> {
 /// can link anywhere, and whoever gets the key can act as the student.
 pub fn with_token(url: &str, token: &str) -> String {
     let ours = || -> Option<reqwest::Url> {
-        let (mut u, base) = (reqwest::Url::parse(url).ok()?, reqwest::Url::parse(&effective_base()).ok()?);
+        let (mut u, base) = (reqwest::Url::parse(url).ok()?, reqwest::Url::parse(&base()).ok()?);
         let folder = format!("{}/", base.path().trim_end_matches('/'));
         let same = u.scheme() == base.scheme() && u.host_str() == base.host_str() && u.port_or_known_default() == base.port_or_known_default();
         if !same || !u.path().starts_with(&folder) || !u.path().contains("/pluginfile.php/") { return None; }
@@ -76,12 +77,13 @@ pub fn with_token(url: &str, token: &str) -> String {
 #[derive(Clone)]
 pub struct MoodleClient {
     http: Client,
+    /// Fixed when the client is made: a key is only ever sent to the school it came from.
+    base: String,
     pub token: String,
 }
 
 impl MoodleClient {
-    pub async fn login(username: &str, password: &str) -> anyhow::Result<(String, String, SiteInfo)> {
-        let base = effective_base();
+    pub async fn login(base: &str, username: &str, password: &str) -> anyhow::Result<(String, String, SiteInfo)> {
         let http = Client::new();
         let resp: TokenResponse = plain(http
             .post(format!("{base}/login/token.php"))
@@ -94,13 +96,13 @@ impl MoodleClient {
         if let Some(err) = resp.error { bail!("Login failed: {err}"); }
         let token = resp.token.ok_or_else(|| anyhow!("No token"))?;
         let private_token = resp.privatetoken.unwrap_or_default();
-        let client = Self::new(token.clone());
+        let client = Self { http, base: base.into(), token: token.clone() };
         let info = client.site_info().await?;
         Ok((token, private_token, info))
     }
 
     pub fn new(token: String) -> Self {
-        Self { http: Client::new(), token }
+        Self { http: Client::new(), base: base(), token }
     }
 
     fn base_params(&self, wsfunction: &str) -> Vec<(String, String)> {
@@ -113,7 +115,7 @@ impl MoodleClient {
 
     pub async fn site_info(&self) -> anyhow::Result<SiteInfo> {
         let info: SiteInfo = call(self.http
-            .get(format!("{}/webservice/rest/server.php", effective_base()))
+            .get(format!("{}/webservice/rest/server.php", self.base))
             .query(&self.base_params("core_webservice_get_site_info"))).await?;
         if let Some(code) = &info.errorcode { bail!("token_invalid:{code}"); }
         Ok(info)
@@ -122,14 +124,14 @@ impl MoodleClient {
     pub async fn get_autologin_url(&self, privatetoken: &str) -> anyhow::Result<AutoLoginResponse> {
         let mut p = self.base_params("tool_mobile_get_autologin_key");
         p.push(("privatetoken".into(), privatetoken.into()));
-        call(self.http.get(format!("{}/webservice/rest/server.php", effective_base()))
+        call(self.http.get(format!("{}/webservice/rest/server.php", self.base))
             .query(&p)).await
     }
 
     pub async fn enrolled_courses(&self, userid: u64) -> anyhow::Result<Vec<Course>> {
         let mut p = self.base_params("core_enrol_get_users_courses");
         p.push(("userid".into(), userid.to_string()));
-        call(self.http.get(format!("{}/webservice/rest/server.php", effective_base()))
+        call(self.http.get(format!("{}/webservice/rest/server.php", self.base))
             .query(&p)).await
     }
 
@@ -148,7 +150,7 @@ impl MoodleClient {
             p.push(("options[0][name]".into(), "returncontents".into()));
             p.push(("options[0][value]".into(), "1".into()));
         }
-        let text = self.http.get(format!("{}/webservice/rest/server.php", effective_base()))
+        let text = self.http.get(format!("{}/webservice/rest/server.php", self.base))
             .query(&p).send().await.map_err(no_url)?.text().await.map_err(no_url)?;
         moodle_error(&text)?;
         serde_json::from_str::<Vec<CourseSection>>(&text).map_err(|e| {
@@ -162,18 +164,18 @@ impl MoodleClient {
         for (i, id) in course_ids.iter().enumerate() {
             p.push((format!("courseids[{i}]"), id.to_string()));
         }
-        call(self.http.get(format!("{}/webservice/rest/server.php", effective_base()))
+        call(self.http.get(format!("{}/webservice/rest/server.php", self.base))
             .query(&p)).await
     }
 
     pub async fn submission_status(&self, assign_id: u64) -> anyhow::Result<SubmissionStatusResponse> {
         let mut p = self.base_params("mod_assign_get_submission_status");
         p.push(("assignid".into(), assign_id.to_string()));
-        call(self.http.get(format!("{}/webservice/rest/server.php", effective_base()))
-            .query(&p)).await
+        let mut r: SubmissionStatusResponse = call(self.http.get(format!("{}/webservice/rest/server.php", self.base)).query(&p)).await?;
+        if let Some(a) = &mut r.lastattempt { if let Some(team) = a.teamsubmission.take() { a.submission = Some(team); } }
+        Ok(r)
     }
 
-    /// Upload a file to the user's draft area. Returns the draft itemid.
     pub async fn upload_file(&self, filename: &str, data: Vec<u8>) -> anyhow::Result<FileUploadResponse> {
         let part = reqwest::multipart::Part::bytes(data)
             .file_name(filename.to_string())
@@ -186,7 +188,7 @@ impl MoodleClient {
             .text("filename", filename.to_string())
             .part("file_1", part);
         let resp: serde_json::Value = call(self.http
-            .post(format!("{}/webservice/upload.php", effective_base()))
+            .post(format!("{}/webservice/upload.php", self.base))
             .multipart(form)).await?;
         // API returns an array with one item
         let item = resp.get(0).or_else(|| Some(&resp))
@@ -202,8 +204,14 @@ impl MoodleClient {
     /// Uploads, saves and hands in, then asks Moodle whether it really is handed in. Its answer decides, because some
     /// assignments count as submitted when saved, and then refuse the second step.
     pub async fn hand_in(&self, assign_id: u64, filename: &str, data: Vec<u8>) -> anyhow::Result<()> {
+        let before = self.submission_status(assign_id).await
+            .map_err(|e| anyhow!("{e}. Nothing was sent, because the app could not see what you handed in before."))?;
+        // Saving replaces everything, so text the student typed in the browser has to be sent back with the file.
+        let typed = before.lastattempt.and_then(|a| a.submission).into_iter().flat_map(|s| s.plugins).flat_map(|p| p.editorfields)
+            .find(|f| f.name == "onlinetext").map(|f| (f.text, f.format)).unwrap_or_default();
+        if typed.0.contains("pluginfile.php") { bail!("Your typed answer has pictures in it, and this app would lose them. Add the file in the browser. Nothing was sent."); }
         let draft = self.upload_file(filename, data).await?;
-        self.save_submission(assign_id, draft.itemid).await?;
+        self.save_submission(assign_id, draft.itemid, typed).await?;
         let second = self.submit_for_grading(assign_id).await;
         let now = self.submission_status(assign_id).await
             .map_err(|e| anyhow!("Your file was sent, but Moodle didn't confirm it: {e}. Check it in the browser."))?;
@@ -216,14 +224,21 @@ impl MoodleClient {
         }
     }
 
-    /// Save a file submission for an assignment using a draft itemid.
-    pub async fn save_submission(&self, assign_id: u64, itemid: u64) -> anyhow::Result<()> {
+    /// Saves the uploaded file. An assignment that also takes typed text breaks inside Moodle when the text is missing,
+    /// so it is always sent. Schools that switched typed text off completely don't know the field, and get only the file.
+    async fn save_submission(&self, assign_id: u64, itemid: u64, (text, format): (String, u32)) -> anyhow::Result<()> {
         let mut p = self.base_params("mod_assign_save_submission");
         p.push(("assignmentid".into(), assign_id.to_string()));
         p.push(("plugindata[files_filemanager]".into(), itemid.to_string()));
-        let resp: serde_json::Value = call(self.http
-            .post(format!("{}/webservice/rest/server.php", effective_base()))
-            .form(&p)).await?;
+        let file_only = p.clone();
+        p.push(("plugindata[onlinetext_editor][text]".into(), text));
+        p.push(("plugindata[onlinetext_editor][format]".into(), if format == 0 { 1 } else { format }.to_string()));
+        p.push(("plugindata[onlinetext_editor][itemid]".into(), "0".into()));
+        let url = format!("{}/webservice/rest/server.php", self.base);
+        let resp: serde_json::Value = match call(self.http.post(&url).form(&p)).await {
+            Err(e) if e.to_string().contains("(invalidparameter)") => call(self.http.post(&url).form(&file_only)).await?,
+            r => r?,
+        };
         refused(&resp)
     }
 
@@ -233,7 +248,7 @@ impl MoodleClient {
         p.push(("assignmentid".into(), assign_id.to_string()));
         p.push(("acceptsubmissionstatement".into(), "1".into()));
         let resp: serde_json::Value = call(self.http
-            .post(format!("{}/webservice/rest/server.php", effective_base()))
+            .post(format!("{}/webservice/rest/server.php", self.base))
             .form(&p)).await?;
         refused(&resp)
     }
@@ -243,25 +258,43 @@ impl MoodleClient {
         for (i, id) in course_ids.iter().enumerate() {
             p.push((format!("courseids[{i}]"), id.to_string()));
         }
-        call(self.http.get(format!("{}/webservice/rest/server.php", effective_base()))
+        call(self.http.get(format!("{}/webservice/rest/server.php", self.base))
             .query(&p)).await
     }
 
     pub async fn forum_discussions(&self, forum_id: u64) -> anyhow::Result<ForumDiscussionsResponse> {
-        let mut p = self.base_params("mod_forum_get_forum_discussions_paginated");
-        p.push(("forumid".into(), forum_id.to_string()));
-        p.push(("perpage".into(), "20".into()));
-        call(self.http.get(format!("{}/webservice/rest/server.php", effective_base()))
-            .query(&p)).await
+        // The second name is for Moodle older than 3.7.
+        let mut first = None;
+        for name in ["mod_forum_get_forum_discussions", "mod_forum_get_forum_discussions_paginated"] {
+            let mut p = self.base_params(name);
+            p.push(("forumid".into(), forum_id.to_string()));
+            p.push(("perpage".into(), "20".into()));
+            match call(self.http.get(format!("{}/webservice/rest/server.php", self.base)).query(&p)).await {
+                Ok(v) => return Ok(v),
+                Err(e) => { first.get_or_insert(e); }
+            }
+        }
+        Err(first.unwrap())
     }
 
     pub async fn calendar_events(&self, from: i64, to: i64) -> anyhow::Result<CalendarEventList> {
-        let mut p = self.base_params("core_calendar_get_action_events_by_timesort");
-        p.push(("timesortfrom".into(), from.to_string()));
-        p.push(("timesortto".into(), to.to_string()));
-        p.push(("limitnum".into(), "200".into()));
-        call(self.http.get(format!("{}/webservice/rest/server.php", effective_base()))
-            .query(&p)).await
+        const PAGE: usize = 50; // Moodle refuses more at a time
+        let mut all = CalendarEventList { events: vec![] };
+        for _ in 0..10 {
+            let mut p = self.base_params("core_calendar_get_action_events_by_timesort");
+            p.push(("timesortfrom".into(), from.to_string()));
+            p.push(("timesortto".into(), to.to_string()));
+            p.push(("limitnum".into(), PAGE.to_string()));
+            if let Some(last) = all.events.last() { p.push(("aftereventid".into(), last.id.to_string())); }
+            let page: CalendarEventList = call(self.http.get(format!("{}/webservice/rest/server.php", self.base)).query(&p)).await?;
+            let n = page.events.len();
+            all.events.extend(page.events.into_iter().map(|mut e| {
+                if let Some(c) = e.course.take() { (e.courseid, e.coursename) = (c.id, Some(c.fullname)); }
+                e
+            }));
+            if n < PAGE { break; }
+        }
+        Ok(all)
     }
 
     pub async fn notifications(&self, userid: u64, offset: u32) -> anyhow::Result<NotificationList> {
@@ -269,7 +302,7 @@ impl MoodleClient {
         p.push(("useridto".into(), userid.to_string()));
         p.push(("offset".into(), offset.to_string()));
         p.push(("limit".into(), "50".into()));
-        call(self.http.get(format!("{}/webservice/rest/server.php", effective_base()))
+        call(self.http.get(format!("{}/webservice/rest/server.php", self.base))
             .query(&p)).await
     }
 
@@ -278,7 +311,7 @@ impl MoodleClient {
         p.push(("field".into(), "id".into()));
         p.push(("values[0]".into(), userid.to_string()));
         let users: Vec<UserProfile> = call(self.http
-            .get(format!("{}/webservice/rest/server.php", effective_base()))
+            .get(format!("{}/webservice/rest/server.php", self.base))
             .query(&p)).await?;
         users.into_iter().next().ok_or_else(|| anyhow::anyhow!("Profile not found"))
     }
@@ -286,7 +319,7 @@ impl MoodleClient {
     pub async fn grades_overview(&self, userid: u64) -> anyhow::Result<GradeOverviewResponse> {
         let mut p = self.base_params("gradereport_overview_get_course_grades");
         p.push(("userid".into(), userid.to_string()));
-        call(self.http.get(format!("{}/webservice/rest/server.php", effective_base()))
+        call(self.http.get(format!("{}/webservice/rest/server.php", self.base))
             .query(&p)).await
     }
 
@@ -294,7 +327,7 @@ impl MoodleClient {
         let mut p = self.base_params("gradereport_user_get_grade_items");
         p.push(("userid".into(), userid.to_string()));
         p.push(("courseid".into(), course_id.to_string()));
-        call(self.http.get(format!("{}/webservice/rest/server.php", effective_base()))
+        call(self.http.get(format!("{}/webservice/rest/server.php", self.base))
             .query(&p)).await
     }
 }
@@ -310,12 +343,13 @@ fn is_returncontents_error(e: &anyhow::Error) -> bool {
 }
 
 #[cfg(test)]
+static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(()); // the Moodle address is shared
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
-    use tokio::sync::Mutex;
 
-    static ONE: Mutex<()> = Mutex::const_new(()); // the Moodle address is shared
     /// A pretend Moodle: the first word that is in the request decides the answer.
     fn moodle(answers: Vec<(&'static str, &'static str)>) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -346,12 +380,26 @@ mod tests {
         // Assignments without a "submit" button refuse the second step, and are still handed in.
         assert_eq!(hand_in(vec![UP, ("submit_for_grading", r#"[{"message":"Could not submit"}]"#), ("get_submission_status", DONE)]).await, Ok(()));
         let closed = r#"{"exception":"moodle_exception","errorcode":"submissionsclosed","message":"Submissions are closed"}"#;
-        assert!(hand_in(vec![UP, ("save_submission", closed), ("get_submission_status", DONE)]).await.unwrap_err().contains("Submissions are closed"));
-        assert!(hand_in(vec![UP, ("save_submission", r#"[{"warningcode":"couldnotsavesubmission","message":"Could not save"}]"#)]).await.unwrap_err().contains("Could not save"));
-        assert!(hand_in(vec![("upload.php", r#"{"error":"File too big","errorcode":"maxbytes"}"#)]).await.unwrap_err().contains("File too big"));
-        assert!(hand_in(vec![UP, ("submit_for_grading", closed), ("get_submission_status", DRAFT)]).await.unwrap_err().contains("NOT handed in"));
-        assert!(hand_in(vec![UP, ("get_submission_status", NEW)]).await.unwrap_err().contains("did not take"));
-        assert!(hand_in(vec![UP, ("get_submission_status", "<html>down</html>")]).await.unwrap_err().contains("didn't confirm"));
+        const ASK: &str = "get_submission_status";
+        assert!(hand_in(vec![UP, ("save_submission", closed), (ASK, DONE)]).await.unwrap_err().contains("Submissions are closed"));
+        assert!(hand_in(vec![UP, ("save_submission", r#"[{"warningcode":"couldnotsavesubmission","message":"Could not save"}]"#), (ASK, NEW)]).await.unwrap_err().contains("Could not save"));
+        assert!(hand_in(vec![("upload.php", r#"{"error":"File too big","errorcode":"maxbytes"}"#), (ASK, NEW)]).await.unwrap_err().contains("File too big"));
+        assert!(hand_in(vec![UP, ("submit_for_grading", closed), (ASK, DRAFT)]).await.unwrap_err().contains("NOT handed in"));
+        assert!(hand_in(vec![UP, (ASK, NEW)]).await.unwrap_err().contains("did not take"));
+        assert!(hand_in(vec![UP, (ASK, "<html>down</html>")]).await.unwrap_err().contains("Nothing was sent"));
+        // A group's work counts, even when the student's own part is still "new".
+        assert_eq!(hand_in(vec![UP, (ASK, r#"{"lastattempt":{"submission":{"id":1,"status":"new","timemodified":0},"teamsubmission":{"id":2,"status":"submitted","timemodified":1}}}"#)]).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn typed_text_is_kept() {
+        let _one = ONE.lock().await;
+        let with = |text| -> &'static str { format!(r#"{{"lastattempt":{{"submission":{{"id":1,"status":"submitted","timemodified":1,"plugins":[{{"editorfields":[{{"name":"onlinetext","text":"{text}","format":1}}]}}]}}}}}}"#).leak() };
+        let lost = ("save_submission", r#"[{"message":"text lost"}]"#);
+        assert_eq!(hand_in(vec![UP, ("text%5D=MyWords&", "[]"), lost, ("get_submission_status", with("MyWords"))]).await, Ok(()));
+        assert!(hand_in(vec![("get_submission_status", with("<img src=x/pluginfile.php/a.png>"))]).await.unwrap_err().contains("Nothing was sent"));
+        // No typed text at this school at all.
+        assert_eq!(hand_in(vec![UP, ("onlinetext_editor", r#"{"exception":"invalid_parameter_exception","errorcode":"invalidparameter","message":"Invalid parameter"}"#), ("get_submission_status", DONE)]).await, Ok(()));
     }
 
     #[tokio::test]

@@ -21,7 +21,7 @@ impl ActivityLogScreen {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(egui::RichText::new(format!("{} entries", entries.len()))
                     .size(10.0)
-                    .color(ui.visuals().weak_text_color()));
+                    .color(crate::theme::SOFT));
             });
         });
         ui.add_space(4.0);
@@ -63,7 +63,7 @@ impl ActivityLogScreen {
             ui.add_space(40.0);
             ui.centered_and_justified(|ui| {
                 ui.label(egui::RichText::new("No log entries yet.")
-                    .color(ui.visuals().weak_text_color()));
+                    .color(crate::theme::SOFT));
             });
         } else {
             egui::ScrollArea::vertical()
@@ -86,7 +86,7 @@ fn render_entry(ui: &mut Ui, entry: &LogEntry) {
         LogLevel::Info    => (egui::Color32::from_rgb(120, 180, 255), "·"),
         LogLevel::Success => (egui::Color32::from_rgb(100, 220, 100), "✓"),
         LogLevel::Warning => (egui::Color32::from_rgb(255, 200, 60),  "!"),
-        LogLevel::Error   => (egui::Color32::from_rgb(220, 80, 80),   "✕"),
+        LogLevel::Error   => (crate::theme::RED,   "✕"),
     };
 
     let cat_color = category_color(entry.category);
@@ -99,7 +99,7 @@ fn render_entry(ui: &mut Ui, entry: &LogEntry) {
                 // Timestamp
                 ui.label(egui::RichText::new(fmt_ts(entry.timestamp))
                     .size(9.5).monospace()
-                    .color(ui.visuals().weak_text_color()));
+                    .color(crate::theme::SOFT));
 
                 // Level indicator
                 ui.label(egui::RichText::new(level_char)

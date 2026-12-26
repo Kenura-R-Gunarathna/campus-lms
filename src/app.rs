@@ -16,23 +16,37 @@ use crate::screens::{
     course_content::{CourseContentScreen, CourseContentEvent, DownloadState},
     diff_history::{DiffHistoryScreen, DiffHistoryEvent, group_into_snapshots},
     grades::GradesScreen,
-    login::LoginScreen,
+    login::{LoginEvent, LoginScreen},
     notifications::NotificationsScreen,
     profile::ProfileScreen,
 };
+use crate::api::school::School;
 use crate::storage::{Storage, ActivityEntry};
 
-const KEYRING_SERVICE: &str = "campus-lms";
+
+/// The saved password of one student at one school. Passwords saved by older versions are all from UOC.
+fn saved_password(base: &str, username: &str) -> keyring::Result<keyring::Entry> {
+    let service = if base == crate::api::DEFAULT_BASE { "campus-lms".to_string() } else { format!("campus-lms {base}") };
+    keyring::Entry::new(&service, username)
+}
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab { Courses, Changes, Log, Announcements, Assignments, Calendar, Notifications, Grades, Profile }
 
 impl Tab {
+    fn icon(self) -> &'static str {
+        use egui_phosphor::regular as i;
+        match self {
+            Tab::Courses => i::BOOKS, Tab::Changes => i::SPARKLE, Tab::Log => i::LIST_DASHES, Tab::Announcements => i::MEGAPHONE,
+            Tab::Assignments => i::PAPER_PLANE_TILT, Tab::Calendar => i::CALENDAR_BLANK, Tab::Notifications => i::BELL,
+            Tab::Grades => i::CHART_BAR, Tab::Profile => i::USER,
+        }
+    }
     fn label(self) -> &'static str {
         match self {
             Tab::Courses       => "Courses",
-            Tab::Changes       => "Changes",
-            Tab::Log           => "Log",
+            Tab::Changes       => "What changed",
+            Tab::Log           => "App log",
             Tab::Announcements => "Announcements",
             Tab::Assignments   => "Assignments",
             Tab::Calendar      => "Calendar",
@@ -42,16 +56,17 @@ impl Tab {
         }
     }
 }
-const TABS: &[Tab] = &[
-    Tab::Courses, Tab::Changes, Tab::Log, Tab::Announcements, Tab::Assignments,
-    Tab::Calendar, Tab::Notifications, Tab::Grades, Tab::Profile,
-];
+/// What students open every day comes first. The rest waits at the bottom of the menu.
+const DAILY: &[Tab] = &[Tab::Courses, Tab::Assignments, Tab::Calendar, Tab::Grades];
+const NEWS: &[Tab] = &[Tab::Changes, Tab::Announcements, Tab::Notifications];
+const MORE: &[Tab] = &[Tab::Profile, Tab::Log];
 
 enum Screen { Login, Main }
 
 pub enum AppMsg {
     LoginOk { token: String, private_token: String, info: SiteInfo },
     LoginErr(String),
+    SchoolFound(School),
     CoursesLoaded(Vec<Course>),
     CourseContentLoaded { course_id: u64, sections: Vec<CourseSection> },
     AnnouncementsLoaded(Vec<Announcement>),
@@ -63,6 +78,7 @@ pub enum AppMsg {
     GradesDetailLoaded(Vec<UserGrades>),
     ProfileLoaded(UserProfile),
     TokenExpired,
+    LoadFailed(&'static str, String),
     NewNotifications(u64),
     OpenUrl(String),
     FileDownloaded { module_id: u64, path: PathBuf },
@@ -76,6 +92,7 @@ pub enum AppMsg {
 
 pub struct App {
     screen: Screen,
+    problem: Option<(&'static str, String)>,
     active_tab: Tab,
     login: LoginScreen,
     courses: CoursesScreen,
@@ -106,8 +123,6 @@ pub struct App {
     // Settings panel
     show_settings: bool,
     bg_enabled: bool,
-    moodle_base: String,
-    moodle_base_edit: String,
     autostart_error: Option<String>,
     daemon_status: Option<background::DaemonStatus>,
     // Activity log
@@ -129,17 +144,14 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let (tx, rx) = channel();
         let storage = Storage::open().expect("storage init failed");
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        crate::theme::apply(&cc.egui_ctx);
         egui_extras::install_image_loaders(&cc.egui_ctx);
-
-        let mut fonts = egui::FontDefinitions::default();
-        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-        cc.egui_ctx.set_fonts(fonts);
 
         let bg_enabled = background::autostart_enabled();
 
         let mut app = Self {
             screen: Screen::Login,
+            problem: None,
             active_tab: Tab::Courses,
             login: LoginScreen::default(),
             courses: CoursesScreen::default(),
@@ -167,8 +179,6 @@ impl App {
             profile_loaded: false,
             show_settings: false,
             bg_enabled,
-            moodle_base: crate::api::DEFAULT_BASE.into(),
-            moodle_base_edit: crate::api::DEFAULT_BASE.into(),
             autostart_error: None,
             daemon_status: None,
             activity_log_screen: ActivityLogScreen::default(),
@@ -183,12 +193,11 @@ impl App {
             rx,
         };
 
-        // Apply stored Moodle base URL (test server override)
+        // The school of the last login
         if let Ok(Some(stored_base)) = app.storage.get("moodle_base") {
             if !stored_base.is_empty() {
                 crate::api::set_moodle_base(stored_base.clone());
-                app.moodle_base = stored_base.clone();
-                app.moodle_base_edit = stored_base;
+                app.login.school = School { name: app.storage.get("school_name").ok().flatten().unwrap_or_else(|| crate::api::school::host(&stored_base)), base: stored_base };
             }
         }
 
@@ -247,15 +256,16 @@ impl App {
                 let tx = app.tx.clone();
                 let username = app.storage.get("username").ok().flatten().unwrap_or_default();
                 let needs_private_token = private_token.is_empty();
+                let base = crate::api::base();
                 tokio::spawn(async move {
                     let client = MoodleClient::new(token.clone());
                     match client.enrolled_courses(userid).await {
                         Ok(courses) => { 
                             let _ = tx.send(AppMsg::CoursesLoaded(courses)); 
                             if needs_private_token {
-                                if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &username) {
+                                if let Ok(entry) = saved_password(&base, &username) {
                                     if let Ok(password) = entry.get_password() {
-                                        if let Ok((t, pt, info)) = MoodleClient::login(&username, &password).await {
+                                        if let Ok((t, pt, info)) = MoodleClient::login(&base, &username, &password).await {
                                             let _ = tx.send(AppMsg::LoginOk { token: t, private_token: pt, info });
                                         }
                                     }
@@ -263,9 +273,9 @@ impl App {
                             }
                         }
                         Err(e) if is_token_error(&e) => {
-                            if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &username) {
+                            if let Ok(entry) = saved_password(&base, &username) {
                                 if let Ok(password) = entry.get_password() {
-                                    match MoodleClient::login(&username, &password).await {
+                                    match MoodleClient::login(&base, &username, &password).await {
                                         Ok((t, pt, info)) => { let _ = tx.send(AppMsg::LoginOk { token: t, private_token: pt, info }); }
                                         Err(_) => { let _ = tx.send(AppMsg::TokenExpired); }
                                     }
@@ -274,7 +284,7 @@ impl App {
                             }
                             let _ = tx.send(AppMsg::TokenExpired);
                         }
-                        Err(e) => eprintln!("courses fetch: {e}"),
+                        Err(e) => { let _ = tx.send(AppMsg::LoadFailed("courses", e.to_string())); },
                     }
                 });
             }
@@ -314,10 +324,12 @@ impl App {
             let client = MoodleClient::new(token);
             match client.forums_by_courses(&courses.iter().map(|(id, _)| *id).collect::<Vec<_>>()).await {
                 Ok(forums) => {
-                    let mut all_ann = vec![];
+                    let (mut all_ann, mut failed) = (vec![], None);
                     for forum in forums {
                         if forum.forum_type == "news" || forum.name.to_lowercase().contains("announcement") {
-                            if let Ok(resp) = client.forum_discussions(forum.id).await {
+                            let resp = client.forum_discussions(forum.id).await;
+                            if let Err(e) = &resp { failed = Some(e.to_string()); }
+                            if let Ok(resp) = resp {
                                 let course_name = courses.iter().find(|(id, _)| *id == forum.course)
                                     .map(|(_, n)| n.clone()).unwrap_or_default();
                                 for disc in resp.discussions {
@@ -330,9 +342,11 @@ impl App {
                             }
                         }
                     }
+                    // When some forums fail, the rest is still shown, together with the problem.
                     let _ = tx.send(AppMsg::AnnouncementsLoaded(all_ann));
+                    if let Some(e) = failed { let _ = tx.send(AppMsg::LoadFailed("announcements", e)); }
                 }
-                Err(e) => eprintln!("forums fetch: {e}"),
+                Err(e) => { let _ = tx.send(AppMsg::LoadFailed("announcements", e.to_string())); },
             }
         });
     }
@@ -346,7 +360,7 @@ impl App {
             let client = MoodleClient::new(token);
             match client.assignments(&ids).await {
                 Ok(r) => { let _ = tx.send(AppMsg::AssignmentsLoaded(r)); }
-                Err(e) => eprintln!("assignments: {e}"),
+                Err(e) => { let _ = tx.send(AppMsg::LoadFailed("assignments", e.to_string())); },
             }
         });
     }
@@ -454,7 +468,7 @@ impl App {
             let client = MoodleClient::new(token);
             match client.calendar_events(from, to).await {
                 Ok(r) => { let _ = tx.send(AppMsg::CalendarLoaded(r)); }
-                Err(e) => eprintln!("calendar: {e}"),
+                Err(e) => { let _ = tx.send(AppMsg::LoadFailed("calendar", e.to_string())); },
             }
         });
     }
@@ -467,7 +481,7 @@ impl App {
             let client = MoodleClient::new(token);
             match client.notifications(userid, 0).await {
                 Ok(r) => { let _ = tx.send(AppMsg::NotificationsLoaded(r)); }
-                Err(e) => eprintln!("notifications: {e}"),
+                Err(e) => { let _ = tx.send(AppMsg::LoadFailed("notifications", e.to_string())); },
             }
         });
     }
@@ -480,7 +494,7 @@ impl App {
             let client = MoodleClient::new(token);
             match client.grades_overview(userid).await {
                 Ok(r) => { let _ = tx.send(AppMsg::GradeOverviewLoaded(r)); }
-                Err(e) => eprintln!("grades_overview: {e}"),
+                Err(e) => { let _ = tx.send(AppMsg::LoadFailed("grades", e.to_string())); },
             }
         });
     }
@@ -493,7 +507,7 @@ impl App {
             let client = MoodleClient::new(token);
             match client.grades(userid, course_id).await {
                 Ok(r) => { let _ = tx.send(AppMsg::GradesDetailLoaded(r.usergrades)); }
-                Err(e) => eprintln!("grades detail {course_id}: {e}"),
+                Err(e) => { let _ = tx.send(AppMsg::LoadFailed("grades of this course", e.to_string())); },
             }
         });
     }
@@ -506,7 +520,7 @@ impl App {
             let client = MoodleClient::new(token);
             match client.user_profile(userid).await {
                 Ok(u) => { let _ = tx.send(AppMsg::ProfileLoaded(u)); }
-                Err(e) => eprintln!("profile: {e}"),
+                Err(e) => { let _ = tx.send(AppMsg::LoadFailed("profile", e.to_string())); },
             }
         });
     }
@@ -525,7 +539,7 @@ impl App {
             let client = MoodleClient::new(token);
             match client.course_contents(course_id).await {
                 Ok(sections) => { let _ = tx.send(AppMsg::CourseContentLoaded { course_id, sections }); }
-                Err(e) => eprintln!("course content {course_id}: {e}"),
+                Err(e) => { let _ = tx.send(AppMsg::LoadFailed("course", e.to_string())); },
             }
         });
     }
@@ -647,6 +661,13 @@ impl App {
         }
     }
 
+    /// The student pressed "Log out", so the saved password goes too.
+    fn log_out(&mut self) {
+        let (base, username) = (crate::api::base(), self.storage.get("username").ok().flatten().unwrap_or_default());
+        if !username.is_empty() { std::thread::spawn(move || saved_password(&base, &username).and_then(|e| e.delete_credential()).ok()); }
+        self.do_logout();
+    }
+
     fn do_logout(&mut self) {
         self.flush_course_timer();
         self.storage.clear_session().ok();
@@ -664,7 +685,12 @@ impl App {
         self.notifications = NotificationsScreen::default();
         self.grades = GradesScreen::default();
         self.profile = ProfileScreen::default();
-        self.login = LoginScreen::default();
+        let school = self.login.school.clone();
+        self.storage.set("moodle_base", &school.base).ok();
+        self.storage.set("school_name", &school.name).ok();
+        self.login = LoginScreen { school, ..Default::default() };
+        self.announcements = Default::default();
+        self.announcements_loaded = false;
         self.active_tab = Tab::Courses;
         self.assignments_loaded = false;
         self.calendar_loaded = false;
@@ -674,82 +700,78 @@ impl App {
         self.screen = Screen::Login;
     }
 
-    fn show_tab_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("tab_bar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                for &tab in TABS {
-                    let label = if tab == Tab::Notifications && self.notifications.unread_count > 0 {
-                        format!("{} ({})", tab.label(), self.notifications.unread_count)
-                    } else {
-                        tab.label().to_string()
-                    };
-                    let selected = self.active_tab == tab;
-                    let color = if tab == Tab::Notifications && self.notifications.unread_count > 0 {
-                        Some(egui::Color32::from_rgb(255, 180, 50))
-                    } else { None };
-                    let text = if let Some(c) = color {
-                        egui::RichText::new(label).size(14.0).color(c)
-                    } else {
-                        egui::RichText::new(label).size(14.0)
-                    };
-                    if ui.selectable_label(selected, text).clicked() {
-                        if self.active_tab == Tab::Courses && tab != Tab::Courses {
-                            self.flush_course_timer();
-                            self.courses.selected_course = None;
-                        }
-                        self.active_tab = tab;
-                        match tab {
-                            Tab::Announcements if !self.announcements_loaded => {
-                                self.announcements_loaded = true;
-                                self.fetch_announcements();
-                            }
-                            Tab::Assignments if !self.assignments_loaded => {
-                                self.assignments_loaded = true;
-                                self.fetch_assignments();
-                            }
-                            Tab::Calendar if !self.calendar_loaded => {
-                                self.calendar_loaded = true;
-                                self.fetch_calendar();
-                            }
-                            Tab::Notifications if !self.notifications_loaded => {
-                                self.notifications_loaded = true;
-                                self.fetch_notifications();
-                            }
-                            Tab::Grades if !self.grades_loaded => {
-                                self.grades_loaded = true;
-                                self.fetch_grades_overview();
-                            }
-                            Tab::Profile if !self.profile_loaded => {
-                                self.profile_loaded = true;
-                                self.fetch_profile();
-                            }
-                            _ => {}
-                        }
+    fn show_menu(&mut self, ctx: &egui::Context) {
+        use crate::theme;
+        let mut go = None;
+        egui::SidePanel::left("menu").resizable(false).exact_width(188.0)
+            .frame(egui::Frame::none().fill(theme::SIDE).inner_margin(egui::Margin::symmetric(10.0, 14.0)))
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Campus LMS").size(17.0).family(theme::strong()).color(theme::BRAND));
+                });
+                ui.add_space(12.0);
+                let changes: u64 = self.courses.change_counts.values().map(|&n| n as u64).sum();
+                let unread = self.notifications.unread_count as u64;
+                let count = |tab: Tab| match tab { Tab::Changes => changes, Tab::Notifications => unread, _ => 0 };
+                for group in [DAILY, NEWS] {
+                    for &tab in group {
+                        if theme::menu_item(ui, tab.icon(), tab.label(), count(tab), self.active_tab == tab) { go = Some(tab); }
                     }
-                    ui.separator();
+                    ui.add_space(14.0);
                 }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(egui::RichText::new("Logout").size(13.0)).clicked() {
-                        self.do_logout();
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    if theme::menu_item(ui, egui_phosphor::regular::SIGN_OUT, "Log out", 0, false) { self.log_out(); }
+                    if theme::menu_item(ui, egui_phosphor::regular::GEAR, "Settings", 0, self.show_settings) { self.show_settings = !self.show_settings; }
+                    for &tab in MORE.iter().rev() {
+                        if theme::menu_item(ui, tab.icon(), tab.label(), 0, self.active_tab == tab) { go = Some(tab); }
                     }
-                    if ui.button(egui::RichText::new(egui_phosphor::regular::GEAR).size(16.0)).clicked() {
-                        self.show_settings = !self.show_settings;
-                    }
-
-                    ui.separator();
-                    if let Some(year) = self.student_year {
-                        ui.label(egui::RichText::new(year_label(year)).size(12.0)
-                            .color(egui::Color32::from_rgb(100, 160, 220)));
-                        ui.separator();
-                    }
-                    if !self.fullname.is_empty() {
-                        ui.label(egui::RichText::new(&self.fullname).size(13.0)
-                            .color(ui.visuals().weak_text_color()));
-                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            ui.add(egui::Label::new(egui::RichText::new(&self.fullname).size(13.0)).truncate());
+                            if let Some(year) = self.student_year { ui.label(egui::RichText::new(year_label(year)).size(12.0).color(crate::theme::SOFT)); }
+                        });
+                    });
                 });
             });
-        });
+        let Some(tab) = go else { return };
+        self.problem = None;
+            if self.active_tab == Tab::Courses && tab != Tab::Courses {
+                self.flush_course_timer();
+                self.courses.selected_course = None;
+            }
+            self.active_tab = tab;
+            match tab {
+                Tab::Announcements if !self.announcements_loaded => {
+                    self.announcements_loaded = true;
+                    self.fetch_announcements();
+                }
+                Tab::Assignments if !self.assignments_loaded => {
+                    self.assignments_loaded = true;
+                    self.fetch_assignments();
+                }
+                Tab::Calendar if !self.calendar_loaded => {
+                    self.calendar_loaded = true;
+                    self.fetch_calendar();
+                }
+                Tab::Notifications if !self.notifications_loaded => {
+                    self.notifications_loaded = true;
+                    self.fetch_notifications();
+                }
+                Tab::Grades if !self.grades_loaded => {
+                    self.grades_loaded = true;
+                    self.fetch_grades_overview();
+                }
+                Tab::Profile if !self.profile_loaded => {
+                    self.profile_loaded = true;
+                    self.fetch_profile();
+                }
+                _ => {}
+            }
     }
 
     fn show_settings_panel(&mut self, ctx: &egui::Context) {
@@ -813,7 +835,7 @@ impl App {
 
                 if let Some(err) = &self.autostart_error {
                     ui.add_space(2.0);
-                    ui.colored_label(egui::Color32::from_rgb(220, 80, 80), err);
+                    ui.colored_label(crate::theme::RED, err);
                 }
 
                 ui.add_space(8.0);
@@ -828,16 +850,16 @@ impl App {
                         ui.colored_label(egui::Color32::from_rgb(80, 200, 80),
                             "Binary path matches current exe ✓");
                     } else {
-                        ui.colored_label(egui::Color32::from_rgb(220, 80, 80),
+                        ui.colored_label(crate::theme::RED,
                             "Binary path MISMATCH — autostart points to stale binary");
                     }
                     if let Some(exe) = &status.desktop_exe_path.clone() {
                         ui.label(egui::RichText::new(format!(".desktop exe: {exe}"))
-                            .size(10.0).monospace().color(ui.visuals().weak_text_color()));
+                            .size(10.0).monospace().color(crate::theme::SOFT));
                     }
                 }
                 ui.label(egui::RichText::new(format!("Current exe: {}", status.current_exe_path.clone()))
-                    .size(10.0).monospace().color(ui.visuals().weak_text_color()));
+                    .size(10.0).monospace().color(crate::theme::SOFT));
 
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -853,82 +875,16 @@ impl App {
                 ui.label(egui::RichText::new(
                     "Alternatively (if installed via AUR/package manager): \
                      `systemctl --user enable --now campus-lms-daemon`")
-                    .size(10.5).color(ui.visuals().weak_text_color()));
+                    .size(10.5).color(crate::theme::SOFT));
 
                 ui.add_space(12.0);
                 ui.separator();
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new("Server").strong());
+                ui.label(egui::RichText::new("Your school").strong());
                 ui.add_space(4.0);
-
-                let is_test = self.moodle_base != crate::api::DEFAULT_BASE;
-                if is_test {
-                    egui::Frame::none()
-                        .fill(egui::Color32::from_rgba_premultiplied(0, 60, 0, 120))
-                        .rounding(4.0)
-                        .inner_margin(egui::Margin::symmetric(8.0, 4.0))
-                        .show(ui, |ui| {
-                            ui.label(egui::RichText::new(
-                                format!("Test mode active: {}", self.moodle_base))
-                                .size(10.5).color(egui::Color32::from_rgb(100, 220, 100)));
-                        });
-                    ui.add_space(4.0);
-                }
-
-                ui.label(egui::RichText::new("Moodle base URL:").size(11.0));
-                ui.text_edit_singleline(&mut self.moodle_base_edit);
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Apply").clicked() {
-                        let url = self.moodle_base_edit.trim_end_matches('/').to_string();
-                        crate::api::set_moodle_base(url.clone());
-                        self.moodle_base = url.clone();
-                        self.storage.set("moodle_base", &url).ok();
-                        self.log(crate::log::LogEntry::info("system", format!("Server changed to: {}", url)));
-                    }
-                    if ui.button("Use localhost:8888").clicked() {
-                        let url = "http://localhost:8888".to_string();
-                        self.moodle_base_edit = url.clone();
-                        crate::api::set_moodle_base(url.clone());
-                        self.moodle_base = url.clone();
-                        self.storage.set("moodle_base", &url).ok();
-                        self.log(crate::log::LogEntry::info("system", "Switched to test server (localhost:8888)"));
-                    }
-                    if is_test && ui.button("Reset to production").clicked() {
-                        let url = crate::api::DEFAULT_BASE.to_string();
-                        self.moodle_base_edit = url.clone();
-                        crate::api::set_moodle_base(url.clone());
-                        self.moodle_base = url.clone();
-                        self.storage.set("moodle_base", &url).ok();
-                        self.log(crate::log::LogEntry::info("system", "Switched back to production server"));
-                    }
-                });
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(
-                    "Run mock server: cargo run --bin mock_server\nThen login with any username/password.")
-                    .size(10.0).color(ui.visuals().weak_text_color()));
-
-                if is_test {
-                    ui.add_space(8.0);
-                    egui::Frame::none()
-                        .fill(egui::Color32::from_rgba_premultiplied(0, 40, 60, 120))
-                        .rounding(4.0)
-                        .inner_margin(egui::Margin::symmetric(8.0, 6.0))
-                        .show(ui, |ui| {
-                            ui.label(egui::RichText::new("Test workflow:")
-                                .size(10.5).strong().color(egui::Color32::from_rgb(100, 180, 255)));
-                            ui.label(egui::RichText::new(
-                                "1. curl http://localhost:8888/admin/reset\n\
-                                 2. Click \"Clear diff data\" below\n\
-                                 3. Log out → log in with any username/password\n\
-                                 4. Open a course (seeds fingerprints at v1)\n\
-                                 5. curl http://localhost:8888/admin/bump\n\
-                                 6. Reopen the course → diffs appear in Changes tab\n\
-                                 Each bump always changes content (description + file size).")
-                                .size(10.0).color(egui::Color32::from_rgb(180, 200, 220)));
-                        });
-                }
-
+                ui.label(&self.login.school.name);
+                ui.label(egui::RichText::new(&self.login.school.base).size(12.0).color(crate::theme::SOFT));
+                ui.label(egui::RichText::new("To use another school, log out and choose it on the login page.").size(12.0).color(crate::theme::SOFT));
                 ui.add_space(6.0);
                 ui.separator();
                 ui.add_space(4.0);
@@ -936,7 +892,7 @@ impl App {
                 ui.add_space(2.0);
                 ui.label(egui::RichText::new(
                     "Clears all stored fingerprints and recorded changes.\nUse this to restart diff tracking or for clean testing.")
-                    .size(10.0).color(ui.visuals().weak_text_color()));
+                    .size(10.0).color(crate::theme::SOFT));
                 ui.add_space(4.0);
                 if ui.button("Clear diff data").clicked() {
                     self.storage.clear_telemetry().ok();
@@ -954,21 +910,49 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Ok(msg) = self.rx.try_recv() {
+            use crate::theme::loaded;
+            match &msg {
+                AppMsg::LoginOk { .. } => for w in ["courses", "announcements", "assignments", "calendar", "notifications", "grades"] { crate::theme::forget(ctx, w); },
+                AppMsg::CoursesLoaded(_) => loaded(ctx, "courses"),
+                AppMsg::AnnouncementsLoaded(_) => loaded(ctx, "announcements"),
+                AppMsg::AssignmentsLoaded(_) => loaded(ctx, "assignments"),
+                AppMsg::CalendarLoaded(_) => loaded(ctx, "calendar"),
+                AppMsg::NotificationsLoaded(_) => loaded(ctx, "notifications"),
+                AppMsg::GradeOverviewLoaded(_) => loaded(ctx, "grades"),
+                _ => {}
+            }
             match msg {
+                AppMsg::LoadFailed(what, why) => {
+                    self.log(LogEntry::error("system", format!("Could not load {what}: {why}")));
+                    crate::theme::failed(ctx, what, &why);
+                    self.problem = Some((what, format!("Could not load {what}. Click the menu again to retry.")));
+                    // So a click on the menu asks again.
+                    match what {
+                        "announcements" => self.announcements_loaded = false,
+                        "assignments" => self.assignments_loaded = false,
+                        "calendar" => self.calendar_loaded = false,
+                        "notifications" => self.notifications_loaded = false,
+                        "grades" => self.grades_loaded = false,
+                        "profile" => self.profile_loaded = false,
+                        _ => {}
+                    }
+                    ctx.request_repaint();
+                }
                 AppMsg::LoginOk { token, private_token, info } => {
                     self.log(LogEntry::success("auth", format!("Logged in as {} (uid {})", info.fullname, info.userid)));
                     self.storage.set("token", &token).ok();
                     self.storage.set("private_token", &private_token).ok();
                     self.storage.set("userid", &info.userid.to_string()).ok();
                     self.storage.set("fullname", &info.fullname).ok();
-                    self.storage.set("username", &self.login.username).ok();
-                    let username = self.login.username.clone();
-                    let password = self.login.password.clone();
-                    tokio::spawn(async move {
-                        if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &username) {
-                            entry.set_password(&password).ok();
-                        }
-                    });
+                    let school = self.login.school.clone();
+                    self.storage.set("moodle_base", &school.base).ok();
+                    self.storage.set("school_name", &school.name).ok();
+                    let (username, password) = (self.login.username.clone(), std::mem::take(&mut self.login.password));
+                    // Nobody typed anything when the app renewed an old login by itself. Then the saved ones stay.
+                    if !username.is_empty() {
+                        self.storage.set("username", &username).ok();
+                        std::thread::spawn(move || saved_password(&school.base, &username).and_then(|e| e.set_password(&password)).ok());
+                    }
                     self.token = token.clone();
                     self.private_token = private_token.clone();
                     self.userid = info.userid;
@@ -980,10 +964,15 @@ impl eframe::App for App {
                     let t2 = token.clone();
                     let uid = self.userid;
                     tokio::spawn(async move {
-                        if let Ok(c) = MoodleClient::new(t2).enrolled_courses(uid).await {
-                            let _ = tx.send(AppMsg::CoursesLoaded(c));
-                        }
+                        let _ = tx.send(match MoodleClient::new(t2).enrolled_courses(uid).await {
+                            Ok(c) => AppMsg::CoursesLoaded(c),
+                            Err(e) => AppMsg::LoadFailed("courses", e.to_string()),
+                        });
                     });
+                    ctx.request_repaint();
+                }
+                AppMsg::SchoolFound(school) => {
+                    self.login.found(school);
                     ctx.request_repaint();
                 }
                 AppMsg::LoginErr(err) => {
@@ -1020,6 +1009,15 @@ impl eframe::App for App {
                     if let Ok(json) = serde_json::to_string(&self.courses.courses) {
                         let _ = self.storage.save_cache("courses", &json);
                     }
+                    // Both ask per course, so a click before the courses were here got nothing.
+                    if self.courses.courses.is_empty() {
+                        crate::theme::loaded(ctx, "assignments");
+                        crate::theme::loaded(ctx, "announcements");
+                    }
+                    // The calendar and the line at the bottom show the deadlines too, so they don't wait for a click.
+                    self.assignments_loaded = true;
+                    self.fetch_assignments();
+                    if self.announcements_loaded { self.fetch_announcements(); }
                     ctx.request_repaint();
                 }
                 AppMsg::CourseContentLoaded { course_id, sections } => {
@@ -1093,7 +1091,7 @@ impl eframe::App for App {
                             courseid: a.course_id,
                             coursename: Some(a.course_name.clone()),
                             modulename: Some("announcement".into()),
-                            eventtype: Some("announcement".into()),
+                            eventtype: Some("announcement".into()), course: None,
                         }).collect();
                     ctx.request_repaint();
                 }
@@ -1113,7 +1111,7 @@ impl eframe::App for App {
                             courseid: c.id,
                             coursename: Some(c.fullname.clone()),
                             modulename: Some("assign".into()),
-                            eventtype: Some("due".into()),
+                            eventtype: Some("due".into()), course: None,
                         }))
                         .collect();
                     ctx.request_repaint();
@@ -1128,7 +1126,8 @@ impl eframe::App for App {
                     ctx.request_repaint();
                 }
                 AppMsg::CalendarLoaded(r) => {
-                    self.calendar.events = r.events;
+                    // Assignments are already in the calendar, from their own list.
+                    self.calendar.events = r.events.into_iter().filter(|e| e.modulename.as_deref() != Some("assign")).collect();
                     if let Ok(json) = serde_json::to_string(&self.calendar.events) {
                         let _ = self.storage.save_cache("calendar", &json);
                     }
@@ -1252,7 +1251,9 @@ impl eframe::App for App {
                 AppMsg::AssignmentUploadFailed { assign_id, error } => {
                     self.log(LogEntry::error("upload", format!("Assignment {} upload failed: {}", assign_id, error)));
                     if self.assignment_detail.assignment.as_ref().map(|a| a.id) == Some(assign_id) {
-                        self.assignment_detail.upload_state = UploadState::Error(error);
+                        // The code at the end, like "(submissionsclosed)", is for the log.
+                        let plain = error.rsplit_once(" (").filter(|(_, c)| c.ends_with(')') && !c.contains(' ')).map(|(m, _)| m.to_string());
+                        self.assignment_detail.upload_state = UploadState::Error(plain.unwrap_or(error));
                     }
                     ctx.request_repaint();
                 }
@@ -1266,11 +1267,9 @@ impl eframe::App for App {
 
         // ── Status bar ───────────────────────────────────────────────────
         if matches!(self.screen, Screen::Main) {
-            egui::TopBottomPanel::bottom("status_bar").show(ctx, |ui| {
+            egui::TopBottomPanel::bottom("status_bar").frame(egui::Frame::none().fill(crate::theme::SIDE).inner_margin(egui::Margin::symmetric(14.0, 6.0))).show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let now = chrono::Utc::now().timestamp();
-                    ui.colored_label(egui::Color32::from_rgb(80, 200, 80), format!("{} Online", egui_phosphor::regular::CHECK_CIRCLE));
-                    ui.separator();
 
                     if self.notifications.unread_count > 0 {
                         ui.colored_label(
@@ -1286,7 +1285,7 @@ impl eframe::App for App {
                         .collect();
                     if !upcoming.is_empty() {
                         ui.label(egui::RichText::new(format!("{} {} upcoming", egui_phosphor::regular::FILE_TEXT, upcoming.len()))
-                            .size(12.0).color(ui.visuals().weak_text_color()));
+                            .size(12.0).color(crate::theme::SOFT));
                         ui.separator();
                     }
 
@@ -1294,27 +1293,24 @@ impl eframe::App for App {
                     soonest.sort_by_key(|a| a.duedate);
                     if let Some(next) = soonest.first() {
                         let diff = next.duedate - now;
-                        let time_str = if diff < 3600 {
-                            format!("{} min", diff / 60)
-                        } else if diff < 86400 {
-                            format!("{:.0}h", diff as f64 / 3600.0)
-                        } else {
-                            format!("{:.0}d", diff as f64 / 86400.0)
-                        };
+                        let (n, unit) = crate::screens::assignments::time_left(next.duedate, now);
+                        let time_str = format!("{n} {unit}");
                         let color = if diff < 86400 {
-                            egui::Color32::from_rgb(220, 100, 60)
+                            crate::theme::ORANGE
                         } else {
-                            ui.visuals().weak_text_color()
+                            crate::theme::SOFT
                         };
                         let short: String = next.name.chars().take(30).collect();
                         ui.label(egui::RichText::new(format!("{} Next: {} — {}", egui_phosphor::regular::CLOCK, short, time_str))
                             .size(12.0).color(color));
                     }
 
+                    if let Some((_, problem)) = &self.problem { ui.label(egui::RichText::new(problem).size(12.0).color(crate::theme::RED)); }
+
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(egui::RichText::new(
                             chrono::Local::now().format("%H:%M").to_string()
-                        ).size(11.0).color(ui.visuals().weak_text_color()));
+                        ).size(11.0).color(crate::theme::SOFT));
                     });
                 });
             });
@@ -1323,15 +1319,28 @@ impl eframe::App for App {
         match self.screen {
             Screen::Login => {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let submit = self.login.show(ui);
-                    if submit && !self.login.loading {
+                    let event = self.login.show(ui);
+                    if self.login.loading { return; }
+                    if let Some(LoginEvent::Find(address)) = event {
+                        let tx = self.tx.clone();
+                        self.login.loading = true;
+                        self.login.error = None;
+                        tokio::spawn(async move {
+                            let _ = tx.send(match crate::api::school::find(&address).await {
+                                Ok(school) => AppMsg::SchoolFound(school),
+                                Err(e) => AppMsg::LoginErr(e.to_string()),
+                            });
+                        });
+                    } else if let Some(LoginEvent::SignIn) = event {
+                        let base = self.login.school.base.clone();
+                        crate::api::set_moodle_base(base.clone());
                         let username = self.login.username.clone();
                         let password = self.login.password.clone();
                         let tx = self.tx.clone();
                         self.login.loading = true;
                         self.login.error = None;
                         tokio::spawn(async move {
-                            match MoodleClient::login(&username, &password).await {
+                            match MoodleClient::login(&base, &username, &password).await {
                                 Ok((token, private_token, info)) => { let _ = tx.send(AppMsg::LoginOk { token, private_token, info }); }
                                 Err(e) => { let _ = tx.send(AppMsg::LoginErr(e.to_string())); }
                             }
@@ -1340,7 +1349,7 @@ impl eframe::App for App {
                 });
             }
             Screen::Main => {
-                self.show_tab_bar(ctx);
+                self.show_menu(ctx);
                 self.show_settings_panel(ctx);
                 egui::CentralPanel::default().show(ctx, |ui| {
                     if let Some(new_ver) = self.update_version.clone() {
@@ -1432,7 +1441,7 @@ impl eframe::App for App {
                                                     self.assignments_loaded = true;
                                                     self.fetch_assignments();
                                                 }
-                                                let url = format!("https://sci.cmb.ac.lk/lms/mod/assign/view.php?id={cmid}");
+                                                let url = format!("{}/mod/assign/view.php?id={cmid}", crate::api::base());
                                                 let _ = self.tx.send(AppMsg::OpenUrl(url));
                                             }
                                         }

@@ -111,7 +111,7 @@ fn render_diff_block(ui: &mut Ui, old: &str, new: &str) {
             ui.set_min_width(ui.available_width());
             if diff_text.is_empty() {
                 ui.label(egui::RichText::new("(no text changes)")
-                    .size(10.0).color(ui.visuals().weak_text_color()));
+                    .size(10.0).color(crate::theme::SOFT));
                 return;
             }
             for line in diff_text.lines() {
@@ -153,11 +153,11 @@ fn render_change_entry(
                 ui.label(egui::RichText::new(&ch.module_name).size(12.0));
                 if !ch.section_name.is_empty() {
                     ui.label(egui::RichText::new(format!("— {}", ch.section_name))
-                        .size(11.0).color(ui.visuals().weak_text_color()));
+                        .size(11.0).color(crate::theme::SOFT));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(egui::RichText::new(if is_expanded { egui_phosphor::regular::CARET_UP } else { egui_phosphor::regular::CARET_DOWN })
-                        .size(9.0).color(ui.visuals().weak_text_color()));
+                        .size(9.0).color(crate::theme::SOFT));
                     ui.label(egui::RichText::new(&ch.change_type)
                         .size(10.0).color(color));
                 });
@@ -231,7 +231,7 @@ impl DiffHistoryScreen {
                     ui.add_space(20.0);
                     ui.centered_and_justified(|ui| {
                         ui.label(egui::RichText::new("No changes recorded yet.")
-                            .color(ui.visuals().weak_text_color()));
+                            .color(crate::theme::SOFT));
                     });
                     return;
                 }
@@ -244,7 +244,7 @@ impl DiffHistoryScreen {
                 let strip_w = n as f32 * NODE_SPACING + 20.0;
 
                 ui.label(egui::RichText::new("Timeline").size(10.5)
-                    .color(ui.visuals().weak_text_color()));
+                    .color(crate::theme::SOFT));
                 egui::ScrollArea::horizontal()
                     .id_salt("dh_timeline_scroll")
                     .max_height(STRIP_H + 4.0)
@@ -288,7 +288,7 @@ impl DiffHistoryScreen {
                                 egui::Align2::CENTER_TOP,
                                 &date_text,
                                 egui::FontId::proportional(8.5),
-                                ui.visuals().weak_text_color(),
+                                crate::theme::SOFT,
                             );
                         }
 
@@ -329,12 +329,12 @@ impl DiffHistoryScreen {
                                             .monospace().size(11.0)
                                             .color(egui::Color32::from_rgb(255, 200, 60)));
                                         ui.label(egui::RichText::new(fmt_ts(group.detected_at))
-                                            .size(10.5).color(ui.visuals().weak_text_color()));
+                                            .size(10.5).color(crate::theme::SOFT));
                                     });
                                     ui.label(egui::RichText::new(
                                         format!("{} change{}", group.changes.len(),
                                             if group.changes.len() == 1 { "" } else { "s" }))
-                                        .size(10.5).color(ui.visuals().weak_text_color()));
+                                        .size(10.5).color(crate::theme::SOFT));
 
                                     ui.horizontal(|ui| {
                                         ui.label(egui::RichText::new("Compare A").size(9.5)
@@ -451,12 +451,12 @@ impl DiffHistoryScreen {
                             .monospace().size(13.0)
                             .color(egui::Color32::from_rgb(255, 200, 60)));
                         ui.label(egui::RichText::new(fmt_ts(group.detected_at))
-                            .size(12.0).color(ui.visuals().weak_text_color()));
+                            .size(12.0).color(crate::theme::SOFT));
                     });
                     ui.label(egui::RichText::new(
                         format!("{} change{}", group.changes.len(),
                             if group.changes.len() == 1 { "" } else { "s" }))
-                        .size(11.0).color(ui.visuals().weak_text_color()));
+                        .size(11.0).color(crate::theme::SOFT));
                     ui.separator();
                     ui.add_space(4.0);
 
@@ -476,7 +476,7 @@ impl DiffHistoryScreen {
                 ui.add_space(40.0);
                 ui.centered_and_justified(|ui| {
                     ui.label(egui::RichText::new("Select a snapshot to view its changes.")
-                        .color(ui.visuals().weak_text_color()));
+                        .color(crate::theme::SOFT));
                 });
             }
         });

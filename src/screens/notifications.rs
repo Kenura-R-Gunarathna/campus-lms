@@ -78,7 +78,7 @@ impl NotificationsScreen {
 
         egui::TopBottomPanel::top("notif_topbar").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Notifications").size(16.0).strong());
+                crate::theme::title(ui, "Notifications");
                 if self.unread_count > 0 {
                     ui.label(
                         egui::RichText::new(format!("  {} unread", self.unread_count))
@@ -113,7 +113,7 @@ impl NotificationsScreen {
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if self.notifications.is_empty() {
-                ui.centered_and_justified(|ui| { ui.spinner(); });
+                crate::theme::waiting(ui, "notifications");
                 return;
             }
 
@@ -132,10 +132,10 @@ impl NotificationsScreen {
                 ui.vertical_centered(|ui| {
                     ui.add_space(30.0);
                     ui.label(egui::RichText::new("No relevant notifications")
-                        .color(ui.visuals().weak_text_color()));
+                        .color(crate::theme::SOFT));
                     ui.add_space(6.0);
                     ui.label(egui::RichText::new("Enable \"Show old\" to see archived ones")
-                        .size(12.0).color(ui.visuals().weak_text_color()));
+                        .size(12.0).color(crate::theme::SOFT));
                 });
                 return;
             }
@@ -159,7 +159,7 @@ impl NotificationsScreen {
                         .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(icon).size(14.0).color(ui.visuals().weak_text_color()))
+                                ui.label(egui::RichText::new(icon).size(14.0).color(crate::theme::SOFT))
                                     .on_hover_text(tooltip);
                                 ui.vertical(|ui| {
                                     ui.horizontal(|ui| {
@@ -167,12 +167,12 @@ impl NotificationsScreen {
                                             .strong_if(!notif.is_read));
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             ui.label(egui::RichText::new(&age_str).size(11.0)
-                                                .color(ui.visuals().weak_text_color()));
+                                                .color(crate::theme::SOFT));
                                             if notif.is_read {
                                                 ui.label(egui::RichText::new(
                                                     format!("{} Read", egui_phosphor::regular::CHECK))
                                                     .size(10.0)
-                                                    .color(ui.visuals().weak_text_color()));
+                                                    .color(crate::theme::SOFT));
                                             } else {
                                                 ui.label(egui::RichText::new("● New")
                                                     .size(10.0)
@@ -189,7 +189,7 @@ impl NotificationsScreen {
                                         .chars().take(140).collect();
                                     if !preview.is_empty() {
                                         ui.label(egui::RichText::new(preview).size(12.0)
-                                            .color(ui.visuals().weak_text_color()));
+                                            .color(crate::theme::SOFT));
                                     }
 
                                     // ── Chips row ──────────────────────────────────

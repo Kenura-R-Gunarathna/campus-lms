@@ -209,7 +209,7 @@ impl AssignmentDetailScreen {
         let Some(assign) = &self.assignment else {
             ui.centered_and_justified(|ui| {
                 ui.label(egui::RichText::new("Select an assignment")
-                    .color(ui.visuals().weak_text_color()));
+                    .color(crate::theme::SOFT));
             });
             return None;
         };
@@ -229,7 +229,7 @@ impl AssignmentDetailScreen {
             ui.label(egui::RichText::new(decode_html(&assign.name)).size(20.0).strong());
             ui.add_space(2.0);
             ui.label(egui::RichText::new(&self.course_name)
-                .size(12.0).color(ui.visuals().weak_text_color()));
+                .size(12.0).color(crate::theme::SOFT));
             ui.add_space(8.0);
 
             // Due date
@@ -237,7 +237,7 @@ impl AssignmentDetailScreen {
             if assign.duedate > 0 {
                 let overdue = assign.duedate < now;
                 let color = if overdue {
-                    egui::Color32::from_rgb(220, 80, 60)
+                    crate::theme::RED
                 } else {
                     egui::Color32::from_rgb(100, 200, 120)
                 };
@@ -253,7 +253,7 @@ impl AssignmentDetailScreen {
             }
             if assign.cutoffdate > 0 && assign.cutoffdate != assign.duedate {
                 ui.label(egui::RichText::new(format!("Cut-off: {}", fmt_date(assign.cutoffdate)))
-                    .size(11.0).color(ui.visuals().weak_text_color()));
+                    .size(11.0).color(crate::theme::SOFT));
             }
             ui.add_space(10.0);
             ui.separator();
@@ -297,7 +297,7 @@ impl AssignmentDetailScreen {
                             if has_media {
                                 if has_text || has_inline { ui.add_space(6.0); }
                                 ui.label(egui::RichText::new("Attachments / Media")
-                                    .size(11.0).color(ui.visuals().weak_text_color()));
+                                    .size(11.0).color(crate::theme::SOFT));
                                 ui.add_space(2.0);
                                 for m in &html_media {
                                     let url = m.url.clone();
@@ -396,7 +396,7 @@ impl AssignmentDetailScreen {
                                     let file = file.clone();
                                     ui.horizontal(|ui| {
                                         ui.label(egui::RichText::new(egui_phosphor::regular::FILE_TEXT)
-                                            .size(12.0).color(ui.visuals().weak_text_color()));
+                                            .size(12.0).color(crate::theme::SOFT));
                                         let resp = ui.selectable_label(false,
                                             egui::RichText::new(&file.filename)
                                                 .size(12.0)
@@ -407,7 +407,7 @@ impl AssignmentDetailScreen {
                                             });
                                         }
                                         ui.label(egui::RichText::new(fmt_size(file.filesize))
-                                            .size(10.0).color(ui.visuals().weak_text_color()));
+                                            .size(10.0).color(crate::theme::SOFT));
                                     });
                                 }
                             }
@@ -418,6 +418,10 @@ impl AssignmentDetailScreen {
 
                 // ── Upload + Submit buttons ───────────────────────────────────
                 if can_edit {
+                    let has_files = submission.is_some_and(|s| s.plugins.iter().flat_map(|p| &p.fileareas).any(|a| a.area == "submission_files" && !a.files.is_empty()));
+                    if has_files && self.pending_file.is_some() {
+                        ui.label(egui::RichText::new("The new file replaces the files above. To keep them too, add it in the browser.").size(13.0).color(crate::theme::ORANGE));
+                    }
                     ui.horizontal(|ui| {
                         // Pending file preview
                         if let Some((fname, _)) = &self.pending_file {
@@ -450,8 +454,8 @@ impl AssignmentDetailScreen {
                                 !uploading && self.own_work,
                                 egui::Button::new(egui::RichText::new(
                                     format!("{} Upload & Submit", egui_phosphor::regular::PAPER_PLANE_TILT))
-                                    .size(13.0))
-                                    .fill(egui::Color32::from_rgb(40, 120, 60)));
+                                    .size(14.0).color(crate::theme::INK)).fill(crate::theme::BRAND)
+                                    );
                             if submit_btn.clicked() {
                                 event = Some(AssignmentDetailEvent::SubmitForGrading);
                             }
@@ -460,13 +464,13 @@ impl AssignmentDetailScreen {
                         if uploading {
                             ui.spinner();
                             ui.label(egui::RichText::new("Uploading…")
-                                .size(12.0).color(ui.visuals().weak_text_color()));
+                                .size(12.0).color(crate::theme::SOFT));
                         }
                     });
 
                     if let UploadState::Error(e) = &self.upload_state {
                         ui.label(egui::RichText::new(format!("Upload failed: {e}"))
-                            .size(11.0).color(egui::Color32::from_rgb(220, 80, 80)));
+                            .size(11.0).color(crate::theme::RED));
                     }
                     if self.upload_state == UploadState::Done {
                         ui.label(egui::RichText::new(
@@ -493,7 +497,7 @@ impl AssignmentDetailScreen {
 fn status_row(ui: &mut Ui, label: &str, value: &str, color: egui::Color32) {
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(format!("{label}:"))
-            .size(12.0).color(ui.visuals().weak_text_color()));
+            .size(12.0).color(crate::theme::SOFT));
         ui.label(egui::RichText::new(value).size(12.0).color(color));
     });
 }

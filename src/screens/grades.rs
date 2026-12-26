@@ -1,7 +1,7 @@
 use egui::Ui;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::api::types::{GradeItem, UserGrades};
-use crate::models::{parse_dept, parse_year, year_label};
+use crate::models::{parse_dept, parse_year};
 
 pub struct GradesScreen {
     pub grades: Vec<UserGrades>,
@@ -56,49 +56,19 @@ impl GradesScreen {
 
         egui::TopBottomPanel::top("grades_topbar").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Grades").size(16.0).strong());
+                crate::theme::title(ui, "Grades");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.search)
                         .desired_width(180.0).hint_text("Search..."));
                 });
             });
+            ui.horizontal(|ui| crate::theme::course_filters(ui, "grades_filter", &years, &depts, &mut self.year_filter, &mut self.dept_filter));
+            ui.add_space(4.0);
         });
-
-        egui::SidePanel::left("grades_filter")
-            .resizable(false)
-            .default_width(155.0)
-            .show_inside(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new("Year").size(13.0).strong());
-                    ui.separator();
-                    if ui.selectable_label(self.year_filter.is_none(), "All years").clicked() {
-                        self.year_filter = None;
-                    }
-                    for &y in &years {
-                        let sel = self.year_filter == Some(y);
-                        if ui.selectable_label(sel, year_label(y)).clicked() {
-                            self.year_filter = if sel { None } else { Some(y) };
-                        }
-                    }
-                    ui.add_space(10.0);
-                    ui.label(egui::RichText::new("Department").size(13.0).strong());
-                    ui.separator();
-                    if ui.selectable_label(self.dept_filter.is_none(), "All depts").clicked() {
-                        self.dept_filter = None;
-                    }
-                    for dept in &depts {
-                        let sel = self.dept_filter.as_deref() == Some(dept.as_str());
-                        if ui.selectable_label(sel, dept).clicked() {
-                            self.dept_filter = if sel { None } else { Some(dept.clone()) };
-                        }
-                    }
-                });
-            });
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if self.course_list.is_empty() && self.overview.is_empty() {
-                ui.centered_and_justified(|ui| { ui.spinner(); });
+                crate::theme::waiting(ui, "grades");
                 return;
             }
 
@@ -106,7 +76,7 @@ impl GradesScreen {
 
             let visible: Vec<(u64, &str, &str)> = self.course_list.iter()
                 .filter(|(_, fullname, sn)| {
-                    let year_ok = self.year_filter.map_or(true, |y| parse_year(sn) == Some(y));
+                    let year_ok = self.year_filter.map_or(true, |y| parse_year(sn).map_or(true, |c| c == y));
                     let dept_ok = self.dept_filter.as_ref().map_or(true, |d| parse_dept(sn).as_deref() == Some(d.as_str()));
                     let search_ok = search_lower.is_empty()
                         || fullname.to_lowercase().contains(&search_lower);
@@ -129,7 +99,7 @@ impl GradesScreen {
                         .show(ui, |ui| {
                             let resp = ui.horizontal(|ui| {
                                 ui.label(egui::RichText::new(if is_expanded { egui_phosphor::regular::CARET_DOWN } else { egui_phosphor::regular::CARET_RIGHT })
-                                    .size(11.0).color(ui.visuals().weak_text_color()));
+                                    .size(11.0).color(crate::theme::SOFT));
                                 ui.label(egui::RichText::new(fullname).size(15.0));
 
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -139,13 +109,13 @@ impl GradesScreen {
                                             i.itemname.as_deref().map_or(false, |n| n.to_lowercase().contains("total"))
                                                 || i.itemname.is_none()
                                         }) {
-                                            let color = grade_color(&total.gradeformatted);
+                                            
                                             ui.label(egui::RichText::new(&total.gradeformatted)
-                                                .size(14.0).strong().color(color));
+                                                .size(14.0).strong());
                                         }
                                     } else if let Some(ov) = self.overview.get(&course_id) {
-                                        let color = grade_color(ov);
-                                        ui.label(egui::RichText::new(ov).size(14.0).strong().color(color));
+                                        
+                                        ui.label(egui::RichText::new(ov).size(14.0).strong());
                                     }
                                 });
                             });
@@ -168,7 +138,7 @@ impl GradesScreen {
                                     ui.horizontal(|ui| {
                                         ui.spinner();
                                         ui.label(egui::RichText::new("Loading grades…")
-                                            .size(12.0).color(ui.visuals().weak_text_color()));
+                                            .size(12.0).color(crate::theme::SOFT));
                                     });
                                 } else if let Some(ug) = detail {
                                     let items: Vec<&GradeItem> = ug.gradeitems.iter()
@@ -181,7 +151,7 @@ impl GradesScreen {
 
                                     if items.is_empty() {
                                         ui.label(egui::RichText::new("No graded items yet")
-                                            .size(12.0).color(ui.visuals().weak_text_color()));
+                                            .size(12.0).color(crate::theme::SOFT));
                                     }
 
                                     for item in items {
@@ -194,7 +164,7 @@ impl GradesScreen {
                                                     let color = grade_color(pct);
                                                     ui.label(egui::RichText::new(pct).size(12.0).color(color));
                                                     ui.label(egui::RichText::new(" | ").size(12.0)
-                                                        .color(ui.visuals().weak_text_color()));
+                                                        .color(crate::theme::SOFT));
                                                 }
                                                 ui.label(egui::RichText::new(&item.gradeformatted)
                                                     .size(12.0).strong());
@@ -203,7 +173,7 @@ impl GradesScreen {
                                         if let Some(fb) = &item.feedback {
                                             if !fb.is_empty() {
                                                 ui.label(egui::RichText::new(fb).size(11.0).italics()
-                                                    .color(ui.visuals().weak_text_color()));
+                                                    .color(crate::theme::SOFT));
                                             }
                                         }
                                     }

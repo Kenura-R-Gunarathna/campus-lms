@@ -122,7 +122,7 @@ impl CalendarScreen {
         // ── Top bar ─────────────────────────────────────────────────────────
         egui::TopBottomPanel::top("cal_topbar").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Calendar").size(16.0).strong());
+                crate::theme::title(ui, "Calendar");
                 if ui.button("+ Add Activity").clicked() {
                     self.showing_add_event = !self.showing_add_event;
                 }
@@ -143,21 +143,21 @@ impl CalendarScreen {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     match self.view {
                         CalendarView::Month => {
-                            if ui.small_button(egui_phosphor::regular::CARET_RIGHT).clicked() {
+                            if ui.button(egui_phosphor::regular::CARET_RIGHT).clicked() {
                                 if self.month == 12 { self.month = 1; self.year += 1; }
                                 else { self.month += 1; }
                                 self.selected_day = None;
                             }
                             ui.label(egui::RichText::new(
                                 format!("{} {}", month_name(self.month), self.year)).size(14.0).strong());
-                            if ui.small_button(egui_phosphor::regular::CARET_LEFT).clicked() {
+                            if ui.button(egui_phosphor::regular::CARET_LEFT).clicked() {
                                 if self.month == 1 { self.month = 12; self.year -= 1; }
                                 else { self.month -= 1; }
                                 self.selected_day = None;
                             }
                         }
                         CalendarView::Week => {
-                            if ui.small_button(egui_phosphor::regular::CARET_RIGHT).clicked() {
+                            if ui.button(egui_phosphor::regular::CARET_RIGHT).clicked() {
                                 self.week_start += chrono::Duration::days(7);
                             }
                             let week_end = self.week_start + chrono::Duration::days(6);
@@ -166,7 +166,7 @@ impl CalendarScreen {
                                     self.week_start.day(), month_name(self.week_start.month()),
                                     week_end.day(), month_name(week_end.month())
                                 )).size(14.0).strong());
-                            if ui.small_button(egui_phosphor::regular::CARET_LEFT).clicked() {
+                            if ui.button(egui_phosphor::regular::CARET_LEFT).clicked() {
                                 self.week_start -= chrono::Duration::days(7);
                             }
                         }
@@ -182,7 +182,7 @@ impl CalendarScreen {
         if self.view != CalendarView::Agenda {
             egui::SidePanel::right("cal_detail")
                 .resizable(true)
-                .default_width(260.0)
+                .default_width(220.0)
                 .show_inside(ui, |ui| {
                     ret_event = self.render_detail_panel(ui, today);
                 });
@@ -220,11 +220,11 @@ impl CalendarScreen {
                 }
                 if let Some(course) = &ev.coursename {
                     ui.label(egui::RichText::new(format!("Course: {course}")).size(12.0)
-                        .color(ui.visuals().weak_text_color()));
+                        .color(crate::theme::SOFT));
                 }
                 if let Some(m) = &ev.modulename {
                     ui.label(egui::RichText::new(format!("Type: {m}")).size(12.0)
-                        .color(ui.visuals().weak_text_color()));
+                        .color(crate::theme::SOFT));
                 }
                 if let Some(desc) = &ev.description {
                     let plain = strip_html(&decode_html(desc));
@@ -254,7 +254,7 @@ impl CalendarScreen {
                     let day_events = self.events_on_date(date);
                     if day_events.is_empty() {
                         ui.label(egui::RichText::new("No events")
-                            .color(ui.visuals().weak_text_color()));
+                            .color(crate::theme::SOFT));
                     }
                     for ev in &day_events {
                         ui.add_space(4.0);
@@ -271,7 +271,7 @@ impl CalendarScreen {
                                 });
                                 if let Some(c) = &ev.coursename {
                                     ui.label(egui::RichText::new(c).size(11.0)
-                                        .color(ui.visuals().weak_text_color()));
+                                        .color(crate::theme::SOFT));
                                 }
                             });
                         let r = ui.interact(inner.response.rect, egui::Id::new(("det_ev", ev.id)), egui::Sense::click());
@@ -290,7 +290,7 @@ impl CalendarScreen {
                         let all = self.all_events();
                         if all.is_empty() { ui.spinner(); }
                         else { ui.label(egui::RichText::new("No upcoming events")
-                            .color(ui.visuals().weak_text_color())); }
+                            .color(crate::theme::SOFT)); }
                     }
                     for ev in &upcoming {
                         ui.add_space(4.0);
@@ -309,7 +309,7 @@ impl CalendarScreen {
                                     ui.label(egui::RichText::new(decode_html(&ev.name)).size(13.0));
                                 });
                                 ui.label(egui::RichText::new(dt.format("%d %b, %H:%M").to_string())
-                                    .size(11.0).color(ui.visuals().weak_text_color()));
+                                    .size(11.0).color(crate::theme::SOFT));
                             });
                         let r = ui.interact(inner.response.rect, egui::Id::new(("upc_ev", ev.id)), egui::Sense::click());
                         if r.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
@@ -326,7 +326,8 @@ impl CalendarScreen {
         let dim = days_in_month(self.year, self.month);
         let first_day = NaiveDate::from_ymd_opt(self.year, self.month, 1).unwrap();
         let start_offset = first_day.weekday().num_days_from_monday() as u32;
-        let cell_w = (ui.available_width() / 7.0).floor();
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let cell_w = ((ui.available_width() - 6.0 * 2.0 - 10.0) / 7.0).floor(); // 10 for the scroll bar
         let cell_h = 88.0_f32;
 
         // Day headers
@@ -334,7 +335,7 @@ impl CalendarScreen {
             for day in ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"] {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(cell_w, 22.0), egui::Sense::hover());
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, day,
-                    egui::FontId::proportional(12.0), ui.visuals().weak_text_color());
+                    egui::FontId::proportional(12.0), crate::theme::SOFT);
             }
         });
 
@@ -422,9 +423,8 @@ impl CalendarScreen {
                                     let color = event_color(ev);
                                     ui.painter().rect_filled(pill_rect, 2.0, color);
                                     let name = decode_html(&ev.name);
-                                    let short: String = name.chars().take(12).collect();
-                                    let label = if name.chars().count() > 12 { format!("{short}…") } else { short };
-                                    ui.painter().text(
+                                    let label = name.chars().take(40).collect::<String>();
+                                    ui.painter().with_clip_rect(pill_rect.shrink2(egui::vec2(3.0, 0.0)).intersect(ui.clip_rect())).text(
                                         pill_rect.min + egui::vec2(3.0, pill_h / 2.0),
                                         egui::Align2::LEFT_CENTER,
                                         label,
@@ -439,7 +439,7 @@ impl CalendarScreen {
                                         egui::Align2::LEFT_TOP,
                                         format!("+{} more", day_events.len() - max_pills),
                                         egui::FontId::proportional(9.0),
-                                        ui.visuals().weak_text_color(),
+                                        crate::theme::SOFT,
                                     );
                                 }
 
@@ -474,7 +474,7 @@ impl CalendarScreen {
                     egui::Align2::CENTER_CENTER,
                     day_names[col as usize],
                     egui::FontId::proportional(11.0),
-                    ui.visuals().weak_text_color());
+                    crate::theme::SOFT);
                 let num_color = if is_today { egui::Color32::from_rgb(66, 133, 244) }
                     else { ui.visuals().text_color() };
                 ui.painter().text(rect.center() + egui::vec2(0.0, 8.0),
@@ -498,7 +498,7 @@ impl CalendarScreen {
                         if day_events.is_empty() {
                             ui.add_space(8.0);
                             ui.label(egui::RichText::new("–").size(11.0)
-                                .color(ui.visuals().weak_text_color()));
+                                .color(crate::theme::SOFT));
                         }
                         for ev in &day_events {
                             let color = event_color(ev);
@@ -512,7 +512,7 @@ impl CalendarScreen {
                                         .size(11.0).color(color));
                                     if let Some(c) = &ev.coursename {
                                         ui.label(egui::RichText::new(c).size(9.5)
-                                            .color(ui.visuals().weak_text_color()));
+                                            .color(crate::theme::SOFT));
                                     }
                                 });
                             let r = ui.interact(inner.response.rect,
@@ -541,7 +541,7 @@ impl CalendarScreen {
             if all.is_empty() {
                 ui.centered_and_justified(|ui| {
                     ui.label(egui::RichText::new("No upcoming events")
-                        .color(ui.visuals().weak_text_color()));
+                        .color(crate::theme::SOFT));
                 });
                 return;
             }
@@ -590,7 +590,7 @@ impl CalendarScreen {
                                     meta = format!("{meta}  ·  {c}");
                                 }
                                 ui.label(egui::RichText::new(meta).size(11.0)
-                                    .color(ui.visuals().weak_text_color()));
+                                    .color(crate::theme::SOFT));
                             });
                         });
                     });
@@ -642,7 +642,7 @@ impl CalendarScreen {
                                     courseid: 0,
                                     coursename: Some("Personal".into()),
                                     modulename: Some("personal".into()),
-                                    eventtype: Some("user".into()),
+                                    eventtype: Some("user".into()), course: None,
                                 });
                                 self.new_event_name.clear();
                                 self.showing_add_event = false;

@@ -1,6 +1,10 @@
 use crate::api::types::Course;
 
+/// "PH 3001" is physics, 3rd year. Only UOC writes its codes like this, so at other schools nothing is guessed.
+fn uoc() -> bool { crate::api::base() == crate::api::DEFAULT_BASE }
+
 pub fn parse_dept(shortname: &str) -> Option<String> {
+    if !uoc() { return None; }
     shortname
         .split_whitespace()
         .next()
@@ -9,6 +13,7 @@ pub fn parse_dept(shortname: &str) -> Option<String> {
 }
 
 pub fn parse_year(shortname: &str) -> Option<u8> {
+    if !uoc() { return None; }
     shortname
         .split_whitespace()
         .nth(1)
@@ -25,6 +30,7 @@ pub fn infer_student_year(courses: &[Course]) -> Option<u8> {
 /// Parse student registration number from Moodle email.
 /// `2023s20003@stu.cmb.ac.lk` → `S/20003/2023`
 pub fn parse_student_id(email: &str) -> Option<String> {
+    if !uoc() { return None; }
     let local = email.split('@').next()?;
     let s_pos = local.find('s')?;
     let year = &local[..s_pos];

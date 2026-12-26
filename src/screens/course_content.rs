@@ -6,7 +6,6 @@ use crate::api::types::{CourseSection, CourseModule};
 use crate::models::decode_html;
 use crate::storage::ContentChange;
 
-const MOODLE_BASE: &str = "https://sci.cmb.ac.lk/lms";
 
 pub enum CourseContentEvent {
     OpenUrl { url: String, module_id: u64 },
@@ -181,7 +180,7 @@ impl CourseContentScreen {
             ui.add_space(20.0);
             ui.centered_and_justified(|ui| {
                 ui.label(egui::RichText::new("No content found or still loading...")
-                    .color(ui.visuals().weak_text_color()));
+                    .color(crate::theme::SOFT));
             });
             return None;
         }
@@ -215,7 +214,7 @@ impl CourseContentScreen {
                                 "removed"      => (egui_phosphor::regular::MINUS_CIRCLE, egui::Color32::from_rgb(200, 80, 80)),
                                 "renamed"      => (egui_phosphor::regular::PENCIL_SIMPLE, egui::Color32::from_rgb(150, 180, 255)),
                                 "file_updated" => (egui_phosphor::regular::ARROW_CLOCKWISE, egui::Color32::from_rgb(255, 180, 60)),
-                                _              => (egui_phosphor::regular::DOT, ui.visuals().weak_text_color()),
+                                _              => (egui_phosphor::regular::DOT, crate::theme::SOFT),
                             };
 
                             let frame_resp = egui::Frame::none()
@@ -233,13 +232,13 @@ impl CourseContentScreen {
                                         ui.label(egui::RichText::new(&ch.module_name).size(12.0));
                                         if !ch.section_name.is_empty() {
                                             ui.label(egui::RichText::new(format!("— {}", ch.section_name))
-                                                .size(11.0).color(ui.visuals().weak_text_color()));
+                                                .size(11.0).color(crate::theme::SOFT));
                                         }
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             ui.label(egui::RichText::new(if is_expanded { egui_phosphor::regular::CARET_UP } else { egui_phosphor::regular::CARET_DOWN })
-                                                .size(9.0).color(ui.visuals().weak_text_color()));
+                                                .size(9.0).color(crate::theme::SOFT));
                                             ui.label(egui::RichText::new(fmt_time_ago(ch.detected_at))
-                                                .size(10.0).color(ui.visuals().weak_text_color()));
+                                                .size(10.0).color(crate::theme::SOFT));
                                             match ch.change_type.as_str() {
                                                 "renamed" => {
                                                     ui.label(egui::RichText::new(
@@ -269,7 +268,7 @@ impl CourseContentScreen {
                                                         let diff = crate::telemetry::text_diff(&ch.old_val, &ch.new_val);
                                                         if diff.is_empty() {
                                                             ui.label(egui::RichText::new("(no text changes)")
-                                                                .size(10.0).color(ui.visuals().weak_text_color()));
+                                                                .size(10.0).color(crate::theme::SOFT));
                                                         } else {
                                                             for line in diff.lines() {
                                                                 if line.starts_with("+ ") {
@@ -397,7 +396,7 @@ impl CourseContentScreen {
                 let summary = decode_html(&section.summary);
                 if !summary.trim().is_empty() {
                     ui.label(egui::RichText::new(summary.trim()).size(12.0)
-                        .color(ui.visuals().weak_text_color()));
+                        .color(crate::theme::SOFT));
                 }
 
                 if is_current {
@@ -508,7 +507,7 @@ fn render_module(
         let url = module.contents.first()
             .map(|f| f.fileurl.clone())
             .or_else(|| module.url.clone())
-            .unwrap_or_else(|| format!("{MOODLE_BASE}/mod/url/view.php?id={}", module.id));
+            .unwrap_or_else(|| format!("{}/mod/url/view.php?id={}", crate::api::base(), module.id));
         ModuleAction::OpenUrl(url)
     } else if module.modname == "label" {
         // Has embedded link (plain labels returned above)
@@ -521,7 +520,7 @@ fn render_module(
         // quiz, forum, page (fallback) — open via browser
         let url = module.url.clone()
             .or_else(|| fileurl.clone())
-            .unwrap_or_else(|| format!("{MOODLE_BASE}/mod/{}/view.php?id={}", module.modname, module.id));
+            .unwrap_or_else(|| format!("{}/mod/{}/view.php?id={}", crate::api::base(), module.modname, module.id));
         ModuleAction::OpenUrl(url)
     };
 
@@ -539,7 +538,7 @@ fn render_module(
             ui.horizontal(|ui| {
                 if !icon.is_empty() {
                     ui.label(egui::RichText::new(icon).size(14.0)
-                        .color(ui.visuals().weak_text_color()))
+                        .color(crate::theme::SOFT))
                         .on_hover_text(tooltip);
                     ui.add_space(4.0);
                 }
@@ -559,7 +558,7 @@ fn render_module(
                             let ext = fname.rsplit('.').next().unwrap_or("").to_uppercase();
                             ui.label(egui::RichText::new(
                                 format!("{ext}  ·  {}  — click to download", fmt_size(filesize)))
-                                .size(10.5).color(ui.visuals().weak_text_color()));
+                                .size(10.5).color(crate::theme::SOFT));
                         }
                         ModuleAction::Stream(_, fname) => {
                             let ext = fname.rsplit('.').next().unwrap_or("").to_uppercase();
@@ -578,7 +577,7 @@ fn render_module(
                                 let d = strip_html(&decode_html(desc));
                                 if !d.trim().is_empty() {
                                     ui.label(egui::RichText::new(d.trim()).size(11.0)
-                                        .color(ui.visuals().weak_text_color()));
+                                        .color(crate::theme::SOFT));
                                 }
                             }
                         }
@@ -588,12 +587,12 @@ fn render_module(
                         ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label(egui::RichText::new("Downloading…").size(10.5)
-                                .color(ui.visuals().weak_text_color()));
+                                .color(crate::theme::SOFT));
                         });
                     }
                     if let Some(DownloadState::Error(e)) = &download_state {
                         ui.label(egui::RichText::new(format!("Error: {e}"))
-                            .size(10.5).color(egui::Color32::from_rgb(220, 80, 80)));
+                            .size(10.5).color(crate::theme::RED));
                     }
 
                     if let ModuleAction::AlreadyDownloaded(path) = &action {

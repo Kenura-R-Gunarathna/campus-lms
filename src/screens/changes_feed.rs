@@ -73,7 +73,7 @@ impl ChangesFeedScreen {
                     ui.add_space(20.0);
                     ui.centered_and_justified(|ui| {
                         ui.label(egui::RichText::new("No changes recorded yet.\nOpen courses to start tracking.")
-                            .color(ui.visuals().weak_text_color()));
+                            .color(crate::theme::SOFT));
                     });
                     return;
                 }
@@ -113,7 +113,7 @@ impl ChangesFeedScreen {
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                                             ui.label(egui::RichText::new(fmt_time_ago(ch.detected_at))
                                                 .size(9.5)
-                                                .color(ui.visuals().weak_text_color()));
+                                                .color(crate::theme::SOFT));
                                         });
                                     });
                                 });
@@ -144,7 +144,7 @@ impl ChangesFeedScreen {
                     ui.add_space(80.0);
                     ui.centered_and_justified(|ui| {
                         ui.label(egui::RichText::new("Select a change on the left to see the diff.")
-                            .color(ui.visuals().weak_text_color()));
+                            .color(crate::theme::SOFT));
                     });
                 }
                 Some(ch) => {
@@ -174,11 +174,11 @@ fn render_detail(ui: &mut Ui, ch: &ContentChange, course_names: &HashMap<u64, St
             .size(11.0).color(egui::Color32::from_rgb(150, 180, 255)));
         if !ch.section_name.is_empty() {
             ui.label(egui::RichText::new(format!("/ {}", ch.section_name))
-                .size(11.0).color(ui.visuals().weak_text_color()));
+                .size(11.0).color(crate::theme::SOFT));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(egui::RichText::new(fmt_time_ago(ch.detected_at))
-                .size(10.0).color(ui.visuals().weak_text_color()));
+                .size(10.0).color(crate::theme::SOFT));
         });
     });
     ui.separator();
@@ -198,7 +198,7 @@ fn render_detail(ui: &mut Ui, ch: &ContentChange, course_names: &HashMap<u64, St
                         .size(13.0).color(egui::Color32::from_rgb(255, 200, 100)));
                     ui.add_space(4.0);
                     ui.label(egui::RichText::new("The system detected a change in the files inside this module, its description, or its associated dates (e.g. assignment due dates).")
-                        .size(11.0).color(ui.visuals().weak_text_color()));
+                        .size(11.0).color(crate::theme::SOFT));
                 });
         }
         "section_updated" => {
@@ -218,12 +218,12 @@ fn render_detail(ui: &mut Ui, ch: &ContentChange, course_names: &HashMap<u64, St
                 .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new("Renamed").size(11.0)
-                        .color(ui.visuals().weak_text_color()));
+                        .color(crate::theme::SOFT));
                     ui.add_space(4.0);
                     ui.label(egui::RichText::new(&ch.old_val).size(13.0)
                         .color(egui::Color32::from_rgb(220, 100, 100)));
                     ui.label(egui::RichText::new("→").size(11.0)
-                        .color(ui.visuals().weak_text_color()));
+                        .color(crate::theme::SOFT));
                     ui.label(egui::RichText::new(&ch.new_val).size(13.0)
                         .color(egui::Color32::from_rgb(100, 220, 100)));
                 });
@@ -235,13 +235,13 @@ fn render_detail(ui: &mut Ui, ch: &ContentChange, course_names: &HashMap<u64, St
                 .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new("File updated").size(11.0)
-                        .color(ui.visuals().weak_text_color()));
+                        .color(crate::theme::SOFT));
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(&ch.old_val).size(13.0)
                             .color(egui::Color32::from_rgb(220, 100, 100)));
                         ui.label(egui::RichText::new("→").size(11.0)
-                            .color(ui.visuals().weak_text_color()));
+                            .color(crate::theme::SOFT));
                         ui.label(egui::RichText::new(&ch.new_val).size(13.0)
                             .color(egui::Color32::from_rgb(100, 220, 100)));
                     });

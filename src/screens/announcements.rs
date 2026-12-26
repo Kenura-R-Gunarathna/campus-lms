@@ -37,7 +37,7 @@ impl AnnouncementsScreen {
 
         egui::TopBottomPanel::top("ann_topbar").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Course Announcements").size(16.0).strong());
+                crate::theme::title(ui, "Course Announcements");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.search)
                         .desired_width(180.0).hint_text("Search..."));
@@ -45,18 +45,18 @@ impl AnnouncementsScreen {
             });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.checkbox(&mut self.my_courses_only, "My courses only");
+                if self.student_year.is_some() { ui.checkbox(&mut self.my_courses_only, "My year only"); }
                 if let Some(y) = self.student_year {
                     ui.separator();
                     ui.label(egui::RichText::new(format!("Current: {}", year_label(y)))
-                        .size(11.0).color(ui.visuals().weak_text_color()));
+                        .size(11.0).color(crate::theme::SOFT));
                 }
             });
         });
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if self.announcements.is_empty() {
-                ui.centered_and_justified(|ui| { ui.spinner(); });
+                crate::theme::waiting(ui, "announcements");
                 return;
             }
 
@@ -65,7 +65,7 @@ impl AnnouncementsScreen {
                 .filter(|a| {
                     let course_year = parse_year(&a.course_name);
                     let relevance_ok = if self.my_courses_only {
-                         self.student_year.map_or(true, |y| course_year == Some(y))
+                         self.student_year.map_or(true, |y| course_year.map_or(true, |c| c == y))
                     } else {
                         true
                     };
@@ -82,7 +82,7 @@ impl AnnouncementsScreen {
 
             if filtered.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    ui.label(egui::RichText::new("No announcements found").color(ui.visuals().weak_text_color()));
+                    ui.label(egui::RichText::new("No announcements found").color(crate::theme::SOFT));
                 });
                 return;
             }
@@ -113,7 +113,7 @@ fn render_discussion(ui: &mut Ui, ann: &Announcement, _now: i64) {
                     ui.label(egui::RichText::new(decode_html(&disc.name)).size(14.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                          ui.label(egui::RichText::new(&ann.course_name).size(10.0)
-                            .color(ui.visuals().weak_text_color()));
+                            .color(crate::theme::SOFT));
                     });
                 });
                 
@@ -121,9 +121,9 @@ fn render_discussion(ui: &mut Ui, ann: &Announcement, _now: i64) {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&disc.userfullname).size(11.0)
                         .color(egui::Color32::from_rgb(100, 160, 220)));
-                    ui.label(egui::RichText::new("•").size(11.0).color(ui.visuals().weak_text_color()));
+                    ui.label(egui::RichText::new("•").size(11.0).color(crate::theme::SOFT));
                     ui.label(egui::RichText::new(dt.format("%d %b %Y, %H:%M").to_string()).size(11.0)
-                        .color(ui.visuals().weak_text_color()));
+                        .color(crate::theme::SOFT));
                 });
 
                 ui.add_space(6.0);
@@ -134,7 +134,7 @@ fn render_discussion(ui: &mut Ui, ann: &Announcement, _now: i64) {
                 if disc.numreplies > 0 {
                     ui.add_space(4.0);
                     ui.label(egui::RichText::new(format!("{} replies", disc.numreplies)).size(10.0)
-                        .color(ui.visuals().weak_text_color()));
+                        .color(crate::theme::SOFT));
                 }
             });
         });

@@ -6,6 +6,7 @@ mod models;
 mod screens;
 mod storage;
 mod telemetry;
+mod theme;
 
 #[tokio::main]
 async fn main() -> eframe::Result<()> {
@@ -39,7 +40,8 @@ async fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Campus LMS")
             .with_app_id("campus-lms")
-            .with_inner_size([980.0, 650.0])
+            .with_inner_size([1100.0, 720.0])
+            .with_min_inner_size([760.0, 480.0])
             .with_icon(icon),
         ..Default::default()
     };

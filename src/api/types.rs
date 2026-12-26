@@ -169,7 +169,7 @@ pub struct IntroAttachment {
 impl Assignment {
     pub fn url(&self) -> Option<String> {
         if self.cmid == 0 { None } else {
-            Some(format!("https://sci.cmb.ac.lk/lms/mod/assign/view.php?id={}", self.cmid))
+            Some(format!("{}/mod/assign/view.php?id={}", super::base(), self.cmid))
         }
     }
 }
@@ -182,6 +182,9 @@ pub struct SubmissionStatusResponse {
 #[derive(Debug, Deserialize, Clone)]
 pub struct LastAttempt {
     pub submission: Option<Submission>,
+    /// Group assignments keep the real submission here. `submission_status` moves it to `submission`.
+    #[serde(default)]
+    pub teamsubmission: Option<Submission>,
     #[serde(default)]
     pub gradingstatus: String, // "notgraded", "graded"
     #[serde(default)]
@@ -213,7 +216,19 @@ pub struct SubmissionPlugin {
     #[serde(default)]
     pub name: String,
     #[serde(default)]
+    pub editorfields: Vec<TypedText>,
+    #[serde(default)]
     pub fileareas: Vec<SubmissionFileArea>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct TypedText {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub format: u32,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -266,6 +281,7 @@ pub struct ForumDiscussion {
     pub message: String,
     pub userfullname: String,
     pub usermodifiedfullname: String,
+    #[serde(alias = "created", default)]
     pub timecreated: i64,
     pub timemodified: i64,
     pub numreplies: u32,
@@ -299,6 +315,15 @@ pub struct CalendarEvent {
     pub modulename: Option<String>,
     #[serde(deserialize_with = "de_false_as_none", default)]
     pub eventtype: Option<String>,
+    /// How Moodle sends the course. It is copied to courseid and coursename.
+    #[serde(default, skip_serializing)]
+    pub course: Option<EventCourse>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct EventCourse {
+    pub id: u64,
+    pub fullname: String,
 }
 
 // ── Notifications ─────────────────────────────────────────────────────────────
@@ -379,6 +404,8 @@ pub struct GradeItemsResponse {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct UserGrades {
     pub courseid: u64,
+    /// Moodle doesn't send this one.
+    #[serde(default)]
     pub coursename: String,
     #[serde(default)]
     pub gradeitems: Vec<GradeItem>,

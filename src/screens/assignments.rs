@@ -2,7 +2,7 @@ use egui::Ui;
 use chrono::{DateTime, Local, Timelike, Utc};
 use std::collections::BTreeSet;
 use crate::api::types::{Assignment, AssignmentCourse, SubmissionStatusResponse};
-use crate::models::{parse_dept, parse_year, year_label};
+use crate::models::{parse_dept, parse_year};
 
 #[derive(PartialEq, Clone, Copy)]
 pub enum StatusFilter { All, Upcoming, Overdue, NoDueDate, Completed }
@@ -37,51 +37,12 @@ impl Urgency {
         else                      { Self::Scheduled }
     }
 
-    fn label(self) -> &'static str {
+    fn color(self) -> egui::Color32 {
         match self {
-            Self::Overdue   => "OVERDUE",
-            Self::Danger    => "DANGER",
-            Self::Alert     => "ALERT",
-            Self::Warning   => "WARNING",
-            Self::Info      => "INFO",
-            Self::Scheduled => "",
-        }
-    }
-
-    fn badge_color(self) -> egui::Color32 {
-        match self {
-            Self::Overdue   => egui::Color32::from_rgb(180, 40,  40),
-            Self::Danger    => egui::Color32::from_rgb(210, 60,  60),
-            Self::Alert     => egui::Color32::from_rgb(200, 120, 40),
-            Self::Warning   => egui::Color32::from_rgb(180, 160, 30),
-            Self::Info      => egui::Color32::from_rgb(50,  120, 200),
-            Self::Scheduled => egui::Color32::TRANSPARENT,
-        }
-    }
-
-    fn text_color(self) -> egui::Color32 {
-        match self {
-            Self::Warning => egui::Color32::from_rgb(30, 25, 0),
-            _             => egui::Color32::WHITE,
-        }
-    }
-
-    fn due_text_color(self) -> egui::Color32 {
-        match self {
-            Self::Overdue   => egui::Color32::from_rgb(220, 80,  80),
-            Self::Danger    => egui::Color32::from_rgb(230, 100, 80),
-            Self::Alert     => egui::Color32::from_rgb(220, 150, 50),
-            Self::Warning   => egui::Color32::from_rgb(200, 180, 60),
-            Self::Info      => egui::Color32::from_rgb(80,  160, 220),
-            Self::Scheduled => egui::Color32::from_rgb(100, 180, 100),
-        }
-    }
-
-    fn card_tint(self) -> egui::Color32 {
-        match self {
-            Self::Overdue => egui::Color32::from_rgba_premultiplied(80, 10, 10, 40),
-            Self::Danger  => egui::Color32::from_rgba_premultiplied(70, 15, 15, 25),
-            _             => egui::Color32::TRANSPARENT,
+            Self::Overdue | Self::Danger => crate::theme::RED,
+            Self::Alert => crate::theme::ORANGE,
+            Self::Warning => crate::theme::BRAND,
+            Self::Info | Self::Scheduled => crate::theme::TEXT,
         }
     }
 }
@@ -129,26 +90,14 @@ fn fmt_due(ts: i64) -> (String, Option<&'static str>) {
     (base, midnight_note)
 }
 
-fn fmt_remaining(diff: i64) -> String {
-    fmt_duration(diff, "left")
-}
-
-fn fmt_overdue(diff: i64) -> String {
-    fmt_duration(diff, "overdue")
-}
-
-fn fmt_duration(secs: i64, suffix: &str) -> String {
-    if secs < 3600 {
-        format!("{} min {suffix}", secs / 60)
-    } else if secs < 86_400 {
-        let h = secs / 3600;
-        let m = (secs % 3600) / 60;
-        if m > 0 { format!("{h}h {m}m {suffix}") } else { format!("{h}h {suffix}") }
-    } else {
-        let d = secs / 86_400;
-        let h = (secs % 86_400) / 3600;
-        if h > 0 { format!("{d}d {h}h {suffix}") } else { format!("{d}d {suffix}") }
-    }
+/// "2" and "days left". Rounded down, so nobody thinks they have more time than they do.
+pub fn time_left(due: i64, now: i64) -> (String, &'static str) {
+    if due == 0 { return (egui_phosphor::regular::INFINITY.to_string(), "no deadline"); }
+    let (secs, late) = ((due - now).abs(), due <= now);
+    let (n, one, many) = if secs < 3600 { (secs / 60, ["minute left", "minute late"], ["minutes left", "minutes late"]) }
+        else if secs < 2 * 86_400 { (secs / 3600, ["hour left", "hour late"], ["hours left", "hours late"]) }
+        else { (secs / 86_400, ["day left", "day late"], ["days left", "days late"]) };
+    (n.to_string(), if n == 1 { one } else { many }[late as usize])
 }
 
 impl AssignmentsScreen {
@@ -165,7 +114,7 @@ impl AssignmentsScreen {
 
         egui::TopBottomPanel::top("assign_topbar").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Assignments").size(16.0).strong());
+                crate::theme::title(ui, "Assignments");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.search)
                         .desired_width(180.0).hint_text("Search..."));
@@ -178,70 +127,41 @@ impl AssignmentsScreen {
                         self.status = s;
                     }
                 }
-                ui.separator();
-                ui.checkbox(&mut self.my_courses_only, "My courses only");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.student_year.is_some() { ui.checkbox(&mut self.my_courses_only, "My year only"); }
+                    crate::theme::course_filters(ui, "assign_filter", &years, &depts, &mut self.year_filter, &mut self.dept_filter);
+                });
             });
         });
 
-        egui::SidePanel::left("assign_filter")
-            .resizable(false)
-            .default_width(155.0)
-            .show_inside(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new("Year").size(13.0).strong());
-                    ui.separator();
-                    if ui.selectable_label(self.year_filter.is_none(), "All years").clicked() {
-                        self.year_filter = None;
-                    }
-                    for &y in &years {
-                        let sel = self.year_filter == Some(y);
-                        if ui.selectable_label(sel, year_label(y)).clicked() {
-                            self.year_filter = if sel { None } else { Some(y) };
-                        }
-                    }
-                    ui.add_space(10.0);
-                    ui.label(egui::RichText::new("Department").size(13.0).strong());
-                    ui.separator();
-                    if ui.selectable_label(self.dept_filter.is_none(), "All depts").clicked() {
-                        self.dept_filter = None;
-                    }
-                    for dept in &depts {
-                        let sel = self.dept_filter.as_deref() == Some(dept.as_str());
-                        if ui.selectable_label(sel, dept).clicked() {
-                            self.dept_filter = if sel { None } else { Some(dept.clone()) };
-                        }
-                    }
-                });
-            });
-
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if self.courses.is_empty() {
-                ui.centered_and_justified(|ui| { ui.spinner(); });
+                crate::theme::waiting(ui, "assignments");
                 return;
             }
 
             let search_lower = self.search.to_lowercase();
 
-            let mut all: Vec<(&AssignmentCourse, &Assignment)> = self.courses.iter()
-                .filter(|c| {
-                    let year_ok = self.year_filter.map_or(true, |y| parse_year(&c.shortname) == Some(y));
-                    let dept_ok = self.dept_filter.as_ref().map_or(true, |d| parse_dept(&c.shortname).as_deref() == Some(d.as_str()));
-                    
-                    let relevance_ok = if self.my_courses_only {
-                         self.student_year.map_or(true, |y| parse_year(&c.shortname) == Some(y))
-                    } else {
-                        true
-                    };
+            // A course whose code has no year in it is never hidden: a missed deadline costs more than a long list.
+            let of_year = |c: &AssignmentCourse, want: Option<u8>| want.is_none() || parse_year(&c.shortname).map_or(true, |y| Some(y) == want);
+            let shown = |c: &AssignmentCourse| of_year(c, self.year_filter) && (!self.my_courses_only || of_year(c, self.student_year))
+                && self.dept_filter.as_ref().map_or(true, |d| parse_dept(&c.shortname).as_deref() == Some(d.as_str()));
+            let handed_in = |id: u64| self.submission_statuses.get(&id).and_then(|s| s.lastattempt.as_ref()).and_then(|l| l.submission.as_ref()).is_some_and(|s| s.status == "submitted");
+            let hidden = if self.status == StatusFilter::Upcoming { self.courses.iter().filter(|c| !shown(c)).flat_map(|c| &c.assignments).filter(|a| a.duedate > now && !handed_in(a.id)).count() } else { 0 };
+            if hidden > 0 {
+                let mut all = false;
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(format!("{hidden} more upcoming in other years or departments.")).color(crate::theme::ORANGE));
+                    all = ui.button("Show all").clicked();
+                });
+                if all { (self.year_filter, self.dept_filter, self.my_courses_only) = (None, None, false); return; }
+            }
 
-                    year_ok && dept_ok && relevance_ok
-                })
+            let mut all: Vec<(&AssignmentCourse, &Assignment)> = self.courses.iter()
+                .filter(|c| shown(c))
                 .flat_map(|c| c.assignments.iter().map(move |a| (c, a)))
                 .filter(|(c, a)| {
-                    let is_submitted = self.submission_statuses.get(&a.id)
-                        .and_then(|s| s.lastattempt.as_ref())
-                        .and_then(|l| l.submission.as_ref())
-                        .map_or(false, |s| s.status == "submitted");
+                    let is_submitted = handed_in(a.id);
 
                     let status_ok = match self.status {
                         StatusFilter::All       => true,
@@ -273,7 +193,7 @@ impl AssignmentsScreen {
                 ui.vertical_centered(|ui| {
                     ui.add_space(30.0);
                     ui.label(egui::RichText::new("No assignments match filter")
-                        .color(ui.visuals().weak_text_color()));
+                        .color(crate::theme::SOFT));
                 });
                 return;
             }
@@ -286,103 +206,36 @@ impl AssignmentsScreen {
                         Urgency::Scheduled
                     };
 
-                    ui.add_space(4.0);
+                    let status = self.submission_statuses.get(&assign.id);
+                    let submitted = status.and_then(|s| s.lastattempt.as_ref()).and_then(|l| l.submission.as_ref()).is_some_and(|s| s.status == "submitted");
+                    let color = if submitted { crate::theme::GREEN } else { urgency.color() };
+                    let (number, unit) = if submitted { (egui_phosphor::regular::CHECK.to_string(), "handed in") } else { time_left(assign.duedate, now) };
 
-                    let base_fill = ui.visuals().faint_bg_color;
-                    let tint = urgency.card_tint();
-                    let fill = if tint != egui::Color32::TRANSPARENT {
-                        // blend tint over base
-                        let [br, bg, bb, _] = base_fill.to_array();
-                        let [tr, tg, tb, ta] = tint.to_array();
-                        let a = ta as f32 / 255.0;
-                        egui::Color32::from_rgb(
-                            (br as f32 * (1.0 - a) + tr as f32 * a) as u8,
-                            (bg as f32 * (1.0 - a) + tg as f32 * a) as u8,
-                            (bb as f32 * (1.0 - a) + tb as f32 * a) as u8,
-                        )
-                    } else {
-                        base_fill
-                    };
-
-                    egui::Frame::none()
-                        .fill(fill)
-                        .rounding(5.0)
-                        .inner_margin(egui::Margin::symmetric(12.0, 10.0))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                // Urgency badge
-                                let badge_label = urgency.label();
-                                if !badge_label.is_empty() {
-                                    egui::Frame::none()
-                                        .fill(urgency.badge_color())
-                                        .rounding(4.0)
-                                        .inner_margin(egui::Margin::symmetric(6.0, 2.0))
-                                        .show(ui, |ui| {
-                                            ui.label(egui::RichText::new(badge_label)
-                                                .size(10.0).strong().color(urgency.text_color()));
-                                        });
-                                }
-
-                                // Submitted badge
-                                let status = self.submission_statuses.get(&assign.id);
-                                let is_submitted = status
-                                    .and_then(|s| s.lastattempt.as_ref())
-                                    .and_then(|l| l.submission.as_ref())
-                                    .map_or(false, |s| s.status == "submitted");
-
-                                if is_submitted {
-                                    egui::Frame::none()
-                                        .fill(egui::Color32::from_rgb(40, 120, 40))
-                                        .rounding(4.0)
-                                        .inner_margin(egui::Margin::symmetric(6.0, 2.0))
-                                        .show(ui, |ui| {
-                                            ui.label(egui::RichText::new("SUBMITTED")
-                                                .size(10.0).strong().color(egui::Color32::WHITE));
-                                        });
-                                }
-
-                                let name_resp = ui.selectable_label(false,
-                                    egui::RichText::new(&assign.name).size(15.0)
-                                        .color(egui::Color32::from_rgb(120, 180, 255)));
-                                if name_resp.clicked() {
-                                    event = Some(AssignmentsEvent::OpenDetail {
-                                        assign: assign.clone(),
-                                        course_name: course.fullname.clone(),
-                                    });
-                                }
-                                
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if !is_submitted && status.is_none() {
-                                        if self.loading_statuses.contains(&assign.id) {
-                                            ui.add(egui::Spinner::new().size(12.0));
-                                        } else if ui.small_button("Check Status").clicked() {
-                                            event = Some(AssignmentsEvent::RequestStatus(assign.id));
-                                        }
-                                    }
-                                    ui.label(egui::RichText::new(&course.shortname).size(11.0)
-                                        .color(ui.visuals().weak_text_color()));
-                                });
+                    let (_, clicked) = crate::theme::card(ui, assign.id, |ui| {
+                        ui.horizontal(|ui| {
+                            // How long you have is what matters most, so it comes first and biggest.
+                            ui.allocate_ui_with_layout(egui::vec2(84.0, 46.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                                ui.set_width(84.0);
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                ui.label(egui::RichText::new(number).size(24.0).family(crate::theme::strong()).color(color));
+                                ui.label(egui::RichText::new(unit).size(12.0).color(color));
                             });
-                            ui.add_space(4.0);
-                            if assign.duedate > 0 {
-                                let diff = assign.duedate - now;
-                                let color = urgency.due_text_color();
-                                let (due_str, midnight_note) = fmt_due(assign.duedate);
-                                let label = if diff < 0 {
-                                    format!("Overdue — was due {} ({})", due_str, fmt_overdue(diff.abs()))
-                                } else {
-                                    format!("Due: {} — {}", due_str, fmt_remaining(diff))
-                                };
-                                ui.label(egui::RichText::new(label).size(12.0).color(color));
-                                if let Some(note) = midnight_note {
-                                    ui.label(egui::RichText::new(format!("! {note}"))
-                                        .size(11.0).color(egui::Color32::from_rgb(255, 200, 80)));
-                                }
-                            } else {
-                                ui.label(egui::RichText::new("No deadline")
-                                    .size(12.0).color(ui.visuals().weak_text_color()));
-                            }
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                ui.label(egui::RichText::new(&assign.name).size(16.0).family(crate::theme::strong()));
+                                let due = if assign.duedate > 0 { fmt_due(assign.duedate) } else { ("No deadline".into(), None) };
+                                ui.label(egui::RichText::new(format!("{}  ·  {}", course.shortname, due.0)).size(13.0).color(crate::theme::SOFT));
+                                if let Some(note) = due.1 { ui.label(egui::RichText::new(note).size(12.0).color(crate::theme::ORANGE)); }
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if status.is_some() { return; }
+                                if self.loading_statuses.contains(&assign.id) { ui.add(egui::Spinner::new().size(14.0)); }
+                                else if ui.button("Handed in?").on_hover_text("Ask Moodle").clicked() { event = Some(AssignmentsEvent::RequestStatus(assign.id)); }
+                            });
                         });
+                    });
+                    if clicked { event = Some(AssignmentsEvent::OpenDetail { assign: assign.clone(), course_name: course.fullname.clone() }); }
+                    ui.add_space(2.0);
                 }
             });
         });

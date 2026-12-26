@@ -112,6 +112,8 @@ async fn handle(mut stream: TcpStream, state: Arc<Mutex<MockState>>) -> std::io:
     let params = parse_params(if method == "POST" { &body } else { query });
 
     let response_body = match path {
+        "/" => "{}".into(),
+        "/lib/ajax/service-nologin.php" => r#"[{"error":false,"data":{"sitename":"Test school","enablemobilewebservice":1,"maintenanceenabled":0,"typeoflogin":1}}]"#.into(),
         "/login/token.php" => handle_login(),
         "/webservice/rest/server.php" => {
             let wsfunction = params.get("wsfunction").map(|s| s.as_str()).unwrap_or("");
@@ -232,7 +234,7 @@ fn handle_ws(wsfunction: &str, _params: &HashMap<String, String>, state: &Arc<Mu
         "gradereport_user_get_grade_items" => r#"{"usergrades":[]}"#.into(),
         "core_user_get_users_by_field" => user_profile(),
         "mod_forum_get_forums_by_courses" => r#"[]"#.into(),
-        "mod_forum_get_forum_discussions_paginated" => r#"{"discussions":[],"warnings":[]}"#.into(),
+        "mod_forum_get_forum_discussions" | "mod_forum_get_forum_discussions_paginated" => r#"{"discussions":[],"warnings":[]}"#.into(),
         other => {
             eprintln!("[ws] unhandled wsfunction: {other}");
             r#"[]"#.into()

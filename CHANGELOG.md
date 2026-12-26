@@ -5,12 +5,25 @@ Format: `[version] - date — description`
 
 ---
 
-## [0.3.6] - 2026-12-26
+## [0.4.0] - 2026-12-26
+### Added
+- **Works with other schools.** Choose yours on the login page by its address. The app shows the school's name before you type a password. UOC is still the first choice
+- New look: a side menu, bigger letters, and the time you have left first
+- `docs/SERVER.md`: what a server must answer to work with this app, and a test that checks it
+
 ### Fixed
+- **Announcements, the course calendar and grade details** never loaded, because the app asked Moodle for them in a way it refuses
+- **Handing in** failed for assignments that also take typed text. Text you typed in the browser is kept
+- Group assignments show the group's hand-in
+- Pages show the reason when something doesn't load, instead of loading forever
+- Upcoming work from other years is no longer hidden without saying so
+- The app warns you when a new file replaces files you handed in before
 - **Handing in**: the app said "Submitted successfully" even when Moodle refused the file, for example after the deadline. It now asks Moodle afterwards and only says so when Moodle confirms it. Otherwise it shows Moodle's reason, or tells you that the file is only a draft.
 - Moodle's error messages are shown instead of "error decoding response", and are no longer saved as if they were lecture files
 
 ### Security
+- A login key and password are only ever sent to the school they belong to
+- Logging out also removes the saved password from your computer
 - Your Moodle login key is only added to links on our own Moodle, never to other websites a course links to
 - The key no longer appears in error messages or the log
 - Downloaded programs don't start by themselves
