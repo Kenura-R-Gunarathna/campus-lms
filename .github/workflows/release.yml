@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - 'v*'
+    # Builds and tests on all three systems, and publishes nothing.
+    branches:
+      - 'try/**'
 
 permissions:
   contents: write
@@ -21,6 +24,9 @@ jobs:
           - os: windows-latest
             artifact_name: campus-lms.exe
             asset_name: campus-lms-windows-x86_64.exe
+          - os: macos-latest
+            artifact_name: campus-lms
+            asset_name: campus-lms-macos.dmg
 
     steps:
       - name: Checkout code
@@ -35,13 +41,40 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev libdbus-1-dev libsecret-1-dev libssl-dev libwayland-dev
 
+      - name: Test
+        run: cargo test --locked
+
+      - name: Test the password store
+        if: matrix.os != 'ubuntu-latest'
+        run: cargo test --locked --bin campus-lms passwords_are_really_saved -- --ignored
+
+      - name: Test the password store (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get install -y gnome-keyring dbus-x11
+          dbus-run-session -- bash -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets && cargo test --locked --bin campus-lms passwords_are_really_saved -- --ignored'
+
       - name: Build release
         run: cargo build --release --locked
+
+      - name: Check that it starts
+        run: ./target/release/${{ matrix.artifact_name }} --version
+        shell: bash
+
+      - name: Make the Mac app
+        if: matrix.os == 'macos-latest'
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create -output campus-lms-both target/release/campus-lms target/x86_64-apple-darwin/release/campus-lms
+          scripts/macos-app.sh campus-lms-both dist
 
       - name: Prepare artifacts
         run: |
           mkdir -p dist
-          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+          if [ "${{ matrix.os }}" = "macos-latest" ]; then
+            ls -l dist/${{ matrix.asset_name }}
+          elif [ "${{ matrix.os }}" = "windows-latest" ]; then
             cp target/release/${{ matrix.artifact_name }} dist/${{ matrix.asset_name }}
           else
             cp target/release/${{ matrix.artifact_name }} dist/${{ matrix.asset_name }}
@@ -58,6 +91,7 @@ jobs:
   release:
     name: Create Release
     needs: build
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts

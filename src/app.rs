@@ -1582,3 +1582,20 @@ fn opens_safely(path: &std::path::Path) -> bool {
     const FINE: &[&str] = &["pdf", "txt", "md", "csv", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "odt", "odp", "ods", "rtf", "epub", "png", "jpg", "jpeg", "gif", "webp", "bmp", "mp3", "m4a", "wav", "ogg", "flac", "mp4", "webm", "mkv", "mov", "avi", "zip"];
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| FINE.contains(&e.to_lowercase().as_str()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Uses the real password store of this computer, so it only runs when asked for.
+    #[test]
+    #[ignore]
+    fn passwords_are_really_saved() {
+        let entry = || saved_password("https://campus-lms.test", "campus-lms-test").unwrap();
+        entry().set_password("a secret").unwrap();
+        let read = entry().get_password();
+        entry().delete_credential().unwrap();
+        assert_eq!(read.unwrap(), "a secret");
+        assert!(entry().get_password().is_err());
+    }
+}

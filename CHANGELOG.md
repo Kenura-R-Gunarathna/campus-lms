@@ -7,6 +7,7 @@ Format: `[version] - date — description`
 
 ## [0.4.0] - 2026-12-26
 ### Added
+- **A Mac app**, for Apple and Intel Macs, with notifications at login
 - **Works with other schools.** Choose yours on the login page by its address. The app shows the school's name before you type a password. UOC is still the first choice
 - New look: a side menu, bigger letters, and the time you have left first
 - `docs/SERVER.md`: what a server must answer to work with this app, and a test that checks it
@@ -22,6 +23,7 @@ Format: `[version] - date — description`
 - Moodle's error messages are shown instead of "error decoding response", and are no longer saved as if they were lecture files
 
 ### Security
+- The password is now really kept in your computer's password store. Before, nothing was saved, so you had to log in again when the key ran out
 - A login key and password are only ever sent to the school they belong to
 - Logging out also removes the saved password from your computer
 - Your Moodle login key is only added to links on our own Moodle, never to other websites a course links to

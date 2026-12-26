@@ -50,6 +50,14 @@ yay -S campus-lms-git
 
 Download `campus-lms-windows-x86_64.exe` from the [latest release](https://github.com/Kenura-R-Gunarathna/campus-lms/releases/latest) and run.
 
+Windows may warn you, because the app isn't signed with a paid certificate. Choose "More info", then "Run anyway".
+
+### Mac
+
+Download `campus-lms-macos.dmg` from the [latest release](https://github.com/Kenura-R-Gunarathna/campus-lms/releases/latest), open it, and drag Campus LMS to Applications. It works on Apple and Intel Macs.
+
+The first time, your Mac says it can't check the app, because it isn't signed with a paid Apple account. Open System Settings, Privacy & Security, scroll down and click "Open Anyway".
+
 ### Other Linux (build from source)
 
 Requires: `rust`, `cargo`, and a C compiler.
@@ -108,9 +116,11 @@ make release v=X.Y.Z
 ```
 
 This triggers `.github/workflows/release.yml` which:
-1. Builds Linux + Windows binaries via Cargo
-2. Creates the GitHub Release with both binaries attached
+1. Tests and builds on Linux, Windows and Mac
+2. Creates the GitHub Release with all three downloads
 3. Pushes updated PKGBUILDs + `.SRCINFO` to `campus-lms-bin` and `campus-lms-git` on AUR (SHA256 computed from the freshly built Linux binary)
+
+To try a build without publishing, push it to a branch named `try/anything`.
 
 Required GitHub secret: `AUR_SSH_KEY` (private SSH key whose public key is registered on the AUR account).
 

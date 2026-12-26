@@ -13,7 +13,8 @@ serde_json = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 dirs-next = "2"
 anyhow = "1"
-keyring = "3"
+# Without these features keyring only pretends to save. Each one counts on its own system only.
+keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 chrono = "0.4"
 notify-rust = "4"
 open = "5"

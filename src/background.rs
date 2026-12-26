@@ -211,11 +211,13 @@ pub fn daemon_status() -> DaemonStatus {
         }
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "macos")]
+    let saved = mac::saved_exe();
+    #[cfg(target_os = "macos")]
     DaemonStatus {
-        desktop_file_exists: false,
-        paths_match: false,
-        desktop_exe_path: None,
+        desktop_file_exists: saved.is_some(),
+        paths_match: saved.as_deref() == Some(current_exe.as_str()),
+        desktop_exe_path: saved,
         current_exe_path: current_exe,
         is_dev_binary: is_dev_binary(),
     }
@@ -251,10 +253,51 @@ pub fn create_autostart() -> std::io::Result<()> {
         key.set_value("CampusLMS", &cmd)?;
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        // macOS runs a freshly downloaded app from a temporary place. That address is gone after a restart.
+        if exe.to_string_lossy().contains("/AppTranslocation/") {
+            return Err(std::io::Error::other("Move Campus LMS to your Applications folder first, and open it from there."));
+        }
+        mac::save(&exe.to_string_lossy())?;
+    }
+
     Ok(())
 }
 
+/// A small file in LaunchAgents starts the notifications when the student logs in to the Mac.
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::path::PathBuf;
+    fn file() -> Option<PathBuf> { dirs_next::home_dir().map(|h| h.join("Library/LaunchAgents/lk.krag.campus-lms.plist")) }
+    fn escape(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") }
+    fn unescape(s: &str) -> String { s.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&") }
+
+    pub fn save(exe: &str) -> std::io::Result<()> {
+        let file = file().ok_or_else(|| std::io::Error::other("no home folder"))?;
+        std::fs::create_dir_all(file.parent().unwrap())?;
+        std::fs::write(file, text(exe))
+    }
+    pub fn text(exe: &str) -> String {
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>lk.krag.campus-lms</string>\n<key>ProgramArguments</key><array><string>{}</string><string>--background</string></array>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n", escape(exe))
+    }
+    pub fn read(text: &str) -> Option<String> {
+        Some(unescape(text.split_once("<array><string>")?.1.split_once("</string>")?.0))
+    }
+    pub fn saved_exe() -> Option<String> { read(&std::fs::read_to_string(file()?).ok()?) }
+    pub fn remove() { if let Some(f) = file() { let _ = std::fs::remove_file(f); } }
+
+    #[test]
+    fn keeps_the_address() {
+        let exe = "/Applications/A & <B>.app/Contents/MacOS/campus-lms";
+        assert_eq!(read(&text(exe)).as_deref(), Some(exe));
+    }
+}
+
 pub fn remove_autostart() {
+    #[cfg(target_os = "macos")]
+    mac::remove();
+
     #[cfg(target_os = "linux")]
     if let Some(dir) = dirs_next::config_dir() {
         let _ = std::fs::remove_file(dir.join("autostart").join("campus-lms.desktop"));
@@ -280,8 +323,8 @@ pub fn autostart_enabled() -> bool {
     #[cfg(target_os = "windows")]
     return win_util::get_reg_key().is_some();
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    false
+    #[cfg(target_os = "macos")]
+    return mac::saved_exe().is_some();
 }
 
 pub fn check_for_updates(tx: std::sync::mpsc::Sender<crate::app::AppMsg>) {
