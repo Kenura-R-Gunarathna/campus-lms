@@ -87,15 +87,7 @@ fn attachment_info(a: &IntroAttachment) -> (&'static str, &'static str) {
     }
 }
 
-fn authed_url(url: &str, token: &str) -> String {
-    if token.is_empty() { return url.to_string(); }
-    if url.contains("/pluginfile.php") && !url.contains("token=") {
-        let sep = if url.contains('?') { '&' } else { '?' };
-        format!("{url}{sep}token={token}")
-    } else {
-        url.to_string()
-    }
-}
+fn authed_url(url: &str, token: &str) -> String { crate::api::with_token(url, token) }
 
 fn strip_html(s: &str) -> String {
     s.chars().fold((String::new(), false), |(mut acc, in_tag), c| {

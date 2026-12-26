@@ -199,6 +199,15 @@ pub struct Submission {
     pub plugins: Vec<SubmissionPlugin>,
 }
 
+impl Submission {
+    /// True when this file is part of it. Moodle may clean the name, so a list without names counts as unknown and passes.
+    pub fn has_file(&self, name: &str) -> bool {
+        let clean = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        let files: Vec<_> = self.plugins.iter().flat_map(|p| &p.fileareas).filter(|a| a.area == "submission_files").flat_map(|a| &a.files).collect();
+        files.is_empty() || files.iter().any(|f| clean(&f.filename) == clean(name))
+    }
+}
+
 #[derive(Debug, Deserialize, Clone)]
 pub struct SubmissionPlugin {
     #[serde(default)]

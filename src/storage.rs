@@ -50,11 +50,17 @@ impl Storage {
             .join("campus-lms")
             .join("data.db");
         std::fs::create_dir_all(path.parent().unwrap()).ok();
-        let conn = Connection::open(path)?;
+        let conn = Connection::open(&path)?;
+        // The login key is in here, so other people on this computer may not read it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).ok();
+        }
 
         // Migration: Reset fingerprints to switch to Hash-Based strategy
         let has_old_schema = conn.prepare("SELECT * FROM content_fingerprints LIMIT 0")
-            .and_then(|stmt| Ok(stmt.column_names().contains(&"filesize")))
+            .and_then(|stmt| Ok(stmt.column_names().any(|c| c == "filesize")))
             .unwrap_or(false);
         if has_old_schema {
             conn.execute("DROP TABLE content_fingerprints", [])?;

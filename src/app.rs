@@ -384,20 +384,10 @@ impl App {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let client = MoodleClient::new(token);
-            let upload = client.upload_file(&filename, data).await;
-            match upload {
-                Err(e) => { let _ = tx.send(AppMsg::AssignmentUploadFailed { assign_id, error: e.to_string() }); }
-                Ok(resp) => {
-                    if let Err(e) = client.save_submission(assign_id, resp.itemid).await {
-                        let _ = tx.send(AppMsg::AssignmentUploadFailed { assign_id, error: e.to_string() });
-                        return;
-                    }
-                    match client.submit_for_grading(assign_id).await {
-                        Ok(()) => { let _ = tx.send(AppMsg::AssignmentUploadDone { assign_id }); }
-                        Err(e) => { let _ = tx.send(AppMsg::AssignmentUploadFailed { assign_id, error: e.to_string() }); }
-                    }
-                }
-            }
+            let _ = tx.send(match client.hand_in(assign_id, &filename, data).await {
+                Ok(()) => AppMsg::AssignmentUploadDone { assign_id },
+                Err(e) => AppMsg::AssignmentUploadFailed { assign_id, error: e.to_string() },
+            });
         });
     }
 
@@ -413,7 +403,7 @@ impl App {
                 }
             }
             AssignmentDetailEvent::SubmitForGrading => {
-                if let Some((fname, data)) = self.assignment_detail.pending_file.take() {
+                if let Some((fname, data)) = self.assignment_detail.pending_file.clone() {
                     if let Some(assign) = &self.assignment_detail.assignment {
                         let id = assign.id;
                         self.assignment_detail.upload_state = UploadState::Uploading;
@@ -422,9 +412,7 @@ impl App {
                 }
             }
             AssignmentDetailEvent::OpenFile { url } => {
-                let token = self.token.clone();
-                let sep = if url.contains('?') { '&' } else { '?' };
-                let _ = open::that(format!("{url}{sep}token={token}"));
+                let _ = open::that(crate::api::with_token(&url, &self.token));
             }
             AssignmentDetailEvent::OpenInBrowser { url } => {
                 let _ = self.tx.send(AppMsg::OpenUrl(url));
@@ -578,10 +566,15 @@ impl App {
         let token = self.token.clone();
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            let sep = if url.contains('?') { '&' } else { '?' };
-            let full_url = format!("{url}{sep}token={token}");
+            let full_url = crate::api::with_token(&url, &token);
             let result = async {
-                let bytes = reqwest::get(&full_url).await?.bytes().await?;
+                let resp = reqwest::get(&full_url).await.and_then(|r| r.error_for_status()).map_err(crate::api::no_url)?;
+                let is_json = resp.headers().get("content-type").and_then(|c| c.to_str().ok()).is_some_and(|c| c.starts_with("application/json"));
+                let bytes = resp.bytes().await.map_err(crate::api::no_url)?;
+                // Moodle sends its errors as "files" too. Don't save one under the name of the lecture notes.
+                if is_json && !save_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+                    anyhow::bail!("Moodle didn't give this file. Refresh the course and try again.");
+                }
                 if let Some(parent) = save_path.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
@@ -1196,9 +1189,9 @@ impl eframe::App for App {
                         }
 
                         // Protected file: append wstoken for direct download
-                        if url.contains("/pluginfile.php") {
-                            let sep = if url.contains('?') { '&' } else { '?' };
-                            let _ = open::that(format!("{url}{sep}token={token}"));
+                        let with = crate::api::with_token(&url, &token);
+                        if with != url {
+                            let _ = open::that(with);
                             return;
                         }
 
@@ -1222,7 +1215,8 @@ impl eframe::App for App {
                     self.log(LogEntry::success("download", format!("Downloaded: {}", path.display())));
                     self.course_content.download_states.insert(module_id, DownloadState::Done(path.clone()));
                     self.record_activity(module_id, "downloaded");
-                    let _ = open::that(&path);
+                    // Never start a program by itself. Show where it is instead.
+                    let _ = if opens_safely(&path) { open::that(&path) } else { open::that(path.parent().unwrap_or(&path)) };
                     ctx.request_repaint();
                 }
                 AppMsg::FileDownloadFailed { module_id, error } => {
@@ -1570,4 +1564,10 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.flush_course_timer();
     }
+}
+
+/// Documents, pictures, sound and video open after a download. Anything that could run code does not.
+fn opens_safely(path: &std::path::Path) -> bool {
+    const FINE: &[&str] = &["pdf", "txt", "md", "csv", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "odt", "odp", "ods", "rtf", "epub", "png", "jpg", "jpeg", "gif", "webp", "bmp", "mp3", "m4a", "wav", "ogg", "flac", "mp4", "webm", "mkv", "mov", "avi", "zip"];
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| FINE.contains(&e.to_lowercase().as_str()))
 }
