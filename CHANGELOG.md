@@ -5,7 +5,7 @@ Format: `[version] - date — description`
 
 ---
 
-## [0.4.0] - 2026-12-26
+## [0.4.1] - 2026-12-26
 ### Added
 - **A Mac app**, for Apple and Intel Macs, with notifications at login
 - **Works with other schools.** Choose yours on the login page by its address. The app shows the school's name before you type a password. UOC is still the first choice
