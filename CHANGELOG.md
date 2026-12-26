@@ -5,6 +5,23 @@ Format: `[version] - date — description`
 
 ---
 
+## [0.3.6] - 2026-12-26
+### Fixed
+- **Handing in**: the app said "Submitted successfully" even when Moodle refused the file, for example after the deadline. It now asks Moodle afterwards and only says so when Moodle confirms it. Otherwise it shows Moodle's reason, or tells you that the file is only a draft.
+- Moodle's error messages are shown instead of "error decoding response", and are no longer saved as if they were lecture files
+
+### Security
+- Your Moodle login key is only added to links on our own Moodle, never to other websites a course links to
+- The key no longer appears in error messages or the log
+- Downloaded programs don't start by themselves
+- Other people on the same computer can't read the app's data file (Linux, macOS)
+- Updated packages with published security holes
+
+### Changed
+- You tick "This is my own work" yourself before handing in
+
+---
+
 ## [0.3.4] - 2026-05-16
 ### Added
 - App icon (window + system) — installed under `/usr/share/icons/hicolor/512x512/apps/campus-lms.png` for AUR users

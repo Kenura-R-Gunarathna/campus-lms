@@ -1,6 +1,14 @@
 # Campus LMS
 
-Desktop Moodle client for University of Colombo Faculty of Science, built with Rust + egui.
+Desktop Moodle client for students of the Faculty of Science, University of Colombo. Built with Rust and egui.
+
+**Unofficial.** This app is made by a student. It isn't made, checked or supported by the university. For something important, such as a deadline, check Moodle in your browser too.
+
+Website: [campus-lms.krag.lk](https://campus-lms.krag.lk)
+
+## Your password
+
+You sign in with your Moodle account. The password goes only to the faculty's Moodle, and is kept in your computer's own password store. The app talks to Moodle, and once a day to GitHub to look for a new version. Nothing is sent to us.
 
 ## Features
 

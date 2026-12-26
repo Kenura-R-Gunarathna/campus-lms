@@ -35,6 +35,8 @@ pub struct AssignmentDetailScreen {
     pub status: Option<SubmissionStatusResponse>,
     pub loading_status: bool,
     pub upload_state: UploadState,
+    /// The student says so themselves. Moodle asks for it, and the app must not answer for them.
+    pub own_work: bool,
     pub pending_file: Option<(String, Vec<u8>)>, // (filename, bytes) chosen but not yet uploaded
     pub source: DetailSource,
     pub token: String,
@@ -51,6 +53,7 @@ impl Default for AssignmentDetailScreen {
             loading_status: false,
             upload_state: UploadState::Idle,
             pending_file: None,
+            own_work: false,
             source: DetailSource::Assignments,
             token: String::new(),
             intro_base64_images: Vec::new(),
@@ -442,8 +445,9 @@ impl AssignmentDetailScreen {
                         }
 
                         if self.pending_file.is_some() {
+                            ui.checkbox(&mut self.own_work, "This is my own work");
                             let submit_btn = ui.add_enabled(
-                                !uploading,
+                                !uploading && self.own_work,
                                 egui::Button::new(egui::RichText::new(
                                     format!("{} Upload & Submit", egui_phosphor::regular::PAPER_PLANE_TILT))
                                     .size(13.0))

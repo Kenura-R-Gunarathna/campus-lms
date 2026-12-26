@@ -434,6 +434,7 @@ impl App {
         self.assignment_detail.loading_status = self.assignment_detail.status.is_none();
         self.assignment_detail.upload_state = UploadState::Idle;
         self.assignment_detail.pending_file = None;
+        self.assignment_detail.own_work = false;
         if self.assignment_detail.status.is_none() && !self.assignments.loading_statuses.contains(&assign_id) {
             self.assignments.loading_statuses.insert(assign_id);
             self.fetch_assignment_status(assign_id);
@@ -1232,6 +1233,7 @@ impl eframe::App for App {
                 AppMsg::FilePicked { assign_id, filename, data } => {
                     if self.assignment_detail.assignment.as_ref().map(|a| a.id) == Some(assign_id) {
                         self.assignment_detail.pending_file = Some((filename, data));
+                        self.assignment_detail.own_work = false; // asked again for every file
                         self.assignment_detail.upload_state = UploadState::Idle;
                     }
                     ctx.request_repaint();
