@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://campus-lms.krag.lk/sitemap.xml

@@ -1,0 +1,9 @@
+{
+  "name": "campus-lms",
+  "routes": [{ "pattern": "campus-lms.krag.lk", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "compatibility_date": "2026-12-01",
+  // Static files only, no server code.
+  "assets": { "directory": "./public", "not_found_handling": "404-page" }
+}
